@@ -37,6 +37,8 @@
 #   * el PLMN se llama PLMN_1 en el .env (el panel añade PLMN_2 para el segundo PLMN);
 #   * número de antenas parametrizado (RX_ANTENA/TX_ANTENA, por defecto 1 = como en la guía);
 #   * el gNB se arranca en segundo plano (-d): el log está en "docker logs -f ocudu_gnb".
+#   * logs acotados para que no llenen el disco: docker logs del gNB máx. 3 x 50 MB y
+#     /tmp/gnb.log recortado por retalla-log-gnb.timer (máx. ~300 MB, paso 5b).
 # ============================================================================
 set -euo pipefail
 OCUDU_REPO="${OCUDU_REPO:-https://gitlab.com/ocudu/ocudu.git}"
@@ -201,6 +203,13 @@ services:
       - source: gnb_config
         target: /gnb_config.yml
     command: gnb -c /gnb_config.yml
+    # lo que el gNB saca por pantalla (las métricas de cada segundo) lo guarda Docker en un
+    # fichero sin límite: máximo 3 ficheros de 50 MB (docker logs sigue funcionando igual)
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 configs:
   gnb_config:
     content: |
@@ -244,7 +253,11 @@ configs:
         bind_addr: 127.0.0.1
         enabled: true
       log:
+        # /tmp es el volumen gnb-storage: en el PC, .../volumes/docker_gnb-storage/_data/gnb.log.
+        # ocudu no lo rota nunca (solo lo vacía al rearrancar): lo recorta retalla-log-gnb (paso 5b).
         filename: /tmp/gnb.log
+        # warning: lo normal. Para depurar, subir UNA capa (p. ej. phy_level: info) un rato:
+        # en debug/info todas las capas escriben varios GB por hora.
         all_level: warning
         # RRC y NGAP en info: el panel lee qué RNTI tiene cada móvil (métricas por móvil)
         rrc_level: info
@@ -337,6 +350,65 @@ else
         && info "descargadas en /usr/share/uhd/images" \
         || avis "no se han podido descargar: ejecuta 'sudo uhd_images_downloader -t b2xx' antes de arrancar el gNB"
 fi
+
+# --- 5b. que los logs del gNB no llenen el disco -------------------------------------------
+# ocudu escribe /tmp/gnb.log (volumen gnb-storage) sin rotarlo nunca y lo abre sin modo "append",
+# así que logrotate con copytruncate no sirve bien: el gNB sigue escribiendo en la misma
+# posición y el fichero vuelve a "medir" lo mismo. Aquí se libera el principio del fichero
+# (fallocate --punch-hole): el gNB y el agente (que lo lee por posición) no notan nada,
+# y el disco solo guarda los últimos MB. Si el sistema de ficheros no lo permite, se vacía.
+pas 5b "Límite de los logs del gNB"
+DROOT="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"; DROOT="${DROOT:-/var/lib/docker}"
+cat > /usr/local/sbin/retalla-log-gnb <<EOF
+#!/usr/bin/env bash
+# retalla-log-gnb - generado por install_radio.sh. Lo lanza retalla-log-gnb.timer cada 5 min.
+# Si un log del gNB ocupa más de LIMIT_MB en disco, libera todo menos los últimos CONSERVA_MB.
+# Configurable en /etc/default/retalla-log-gnb (LIMIT_MB=300 CONSERVA_MB=50 AVIS_DISC=90).
+LIMIT_MB=300; CONSERVA_MB=50; AVIS_DISC=90
+[[ -r /etc/default/retalla-log-gnb ]] && . /etc/default/retalla-log-gnb
+shopt -s nullglob
+for f in "$DROOT"/volumes/*gnb-storage/_data/*.log; do
+    ocupat=\$(( \$(stat -c '%b*%B' "\$f") ))
+    (( ocupat > LIMIT_MB * 1048576 )) || continue
+    tall=\$(( (\$(stat -c %s "\$f") - CONSERVA_MB * 1048576) / 4096 * 4096 ))
+    (( tall > 0 )) || continue
+    if fallocate --punch-hole --offset 0 --length "\$tall" "\$f" 2>/dev/null; then
+        logger -t retalla-log-gnb "\$f: ocupaba \$((ocupat >> 20)) MB, se conservan los últimos \${CONSERVA_MB} MB"
+    else
+        truncate -s 0 "\$f"; logger -t retalla-log-gnb "\$f: ocupaba \$((ocupat >> 20)) MB, vaciado"
+    fi
+done
+us=\$(df --output=pcent "$DROOT" 2>/dev/null | tail -1 | tr -dc 0-9)
+[[ -n "\$us" ]] && (( us >= AVIS_DISC )) && logger -p user.warning -t retalla-log-gnb "disco al \${us} % ($DROOT): mira 'docker system df' y 'du -sh $DROOT/volumes/*'"
+exit 0
+EOF
+chmod 755 /usr/local/sbin/retalla-log-gnb
+cat > /etc/systemd/system/retalla-log-gnb.service <<'EOF'
+[Unit]
+Description=Recorta los logs del gNB (ocudu) para que no llenen el disco
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/retalla-log-gnb
+Nice=19
+IOSchedulingClass=idle
+EOF
+cat > /etc/systemd/system/retalla-log-gnb.timer <<'EOF'
+[Unit]
+Description=Recorta los logs del gNB cada 5 minutos
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now retalla-log-gnb.timer >/dev/null 2>&1 \
+    && info "retalla-log-gnb.timer activo: cada log del gNB ocupa como máximo ~300 MB (/etc/default/retalla-log-gnb)" \
+    || avis "no se ha podido activar retalla-log-gnb.timer (systemctl status retalla-log-gnb.timer)"
+info "salida por pantalla del gNB (docker logs): máximo 3 x 50 MB; pcap desactivados"
 
 # --- 6. imagen y arranque (guía, apartados 4.4 y 4.5) ----------------------------------
 if (( AMB_BUILD )); then
