@@ -229,6 +229,8 @@ D = [
 ("Es canvia per terminal al core: sudo agent5g > Canviar la IP del core (regenera els certificats i reinicia el core amb la IP nova)", "Se cambia por terminal en el core: sudo agent5g > Cambiar la IP del core (regenera los certificados y reinicia el core con la IP nueva)", "Changed from the terminal on the core: sudo agent5g > Change the core IP (regenerates the certificates and restarts the core with the new IP)"),
 ("IP anunciada per l'UPF (N3)", "IP anunciada por el UPF (N3)", "IP advertised by the UPF (N3)"),
 ("Va amb la IP del core: es canvia per terminal al core amb sudo agent5g", "Va con la IP del core: se cambia por terminal en el core con sudo agent5g", "Follows the core IP: changed from the terminal on the core with sudo agent5g"),
+("Nom de la xarxa (el que mostra el mòbil)", "Nombre de la red (el que muestra el móvil)", "Network name (shown on the phone)"),
+("1-32 caràcters: lletres sense accents, xifres, espai, punt o guió (sense espai al principi ni al final)", "1-32 caracteres: letras sin acentos, cifras, espacio, punto o guion (sin espacio al principio ni al final)", "1-32 characters: unaccented letters, digits, space, dot or hyphen (no leading or trailing space)"),
 ("Codis d'àrea acceptats (TAC, separats per comes)", "Códigos de área aceptados (TAC, separados por comas)", "Accepted area codes (TAC, comma-separated)"),
 ("gNB connectats a l'AMF", "gNB conectados al AMF", "gNBs connected to the AMF"),
 ("UE registrats (AMF)", "UE registrados (AMF)", "Registered UEs (AMF)"),
