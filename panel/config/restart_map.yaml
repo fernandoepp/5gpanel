@@ -15,4 +15,5 @@ core:
   # MNC: [nrf, scp, ausf, udm, udr, pcf, bsf, nssf, amf, smf, upf]
   # UPF_ADVERTISE_IP: [upf]
   TAC: [amf]          # amf.yaml (tai): només l'AMF
+  NETWORK_NAME: [amf] # amf.yaml (network_name): només l'AMF
   "*": []

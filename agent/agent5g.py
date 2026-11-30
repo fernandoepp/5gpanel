@@ -116,6 +116,7 @@ def load_config(path):
         sys.exit('config: cal "listen" (escoltar el panell) o "core" (IP del core, enllaç ràdio -> core)')
     if cfg.get('role') == 'core':            # TAC del core (amf.yaml): un o diversos, separats per comes
         cfg['editable_keys'].setdefault('TAC', TAC_RE_TXT)
+        cfg['editable_keys'].setdefault('NETWORK_NAME', NOM_RE_TXT)   # nom de la xarxa (amf.yaml)
         # La IP del core només es canvia per terminal (sudo agent5g): regenera certificats,
         # codis d'emparellament i reinicia el core i el panell. Des del panell, només lectura.
         for k in ('DOCKER_HOST_IP', 'UPF_ADVERTISE_IP'):
@@ -156,6 +157,9 @@ def public_env():
         # el .env no el té: el valor és el que hi ha escrit a amf.yaml (si és un número)
         lit = tac_amf_literal()
         res['TAC'] = {'value': lit or '', 'editable': True, 'font': 'amf.yaml'}
+    if CFG.get('role') == 'core' and 'NETWORK_NAME' not in res and 'NETWORK_NAME' in CFG['_editable']:
+        # instal·lacions antigues: el nom està escrit a mà a amf.yaml (network_name: full)
+        res['NETWORK_NAME'] = {'value': nom_amf_literal() or '', 'editable': True, 'font': 'amf.yaml'}
     return res
 
 
@@ -234,10 +238,21 @@ def write_env(changes):
         lines = env_set_managed(lines, {'TAC': changes['TAC']}, TAC_ENV_COMMENT, ('MNC', 'MCC'))
         old['TAC'] = tac_amf_literal()
         missing.discard('TAC')
+    nom_core = CFG.get('role') == 'core' and 'NETWORK_NAME' in changes
+    if nom_core and 'NETWORK_NAME' in missing:   # .env sense NETWORK_NAME: s'afegeix
+        lines = env_set_managed(lines, {'NETWORK_NAME': changes['NETWORK_NAME']}, NOM_ENV_COMMENT,
+                                ('TAC', 'MNC', 'MCC'))
+        old['NETWORK_NAME'] = nom_amf_literal()
+        missing.discard('NETWORK_NAME')
     if missing:
         raise ValueError(f'claus inexistents al .env: {sorted(missing)}')
-    if tac_core:
-        files = tac_amf_fitxers()                # amf.yaml (tac: [TAC]) i amf_init.sh (sed de TAC)
+    if tac_core or nom_core:
+        files = {}
+        if tac_core:
+            files.update(tac_amf_fitxers())      # amf.yaml (tac: [TAC]) i amf_init.sh (sed de TAC)
+        if nom_core:                             # amf.yaml (full: NETWORK_NAME) i amf_init.sh (sed)
+            for path, nl in nom_amf_fitxers(files).items():
+                files[path] = nl
         files[CFG['_env_path']] = lines
         baks = _commit(files)
         return baks.get(os.path.basename(CFG['_env_path'])), old
@@ -581,6 +596,96 @@ def tac_amf_fitxers():
     if not any(re.match(r"^\s*sed -i 's\|TAC\|'\$TAC'\|g'", l) for l in i):
         out[init] = insert_after(i, r'^cp /mnt/amf/amf\.yaml', [
             "sed -i 's|TAC|'$TAC'|g' install/etc/open5gs/amf.yaml"], TAC_ID)
+    return out
+
+
+# ---------------------------------------------------------------- nom de la xarxa (amf.yaml)
+# El nom que veu el mòbil (si el mostra) surt de amf.yaml:
+#     network_name:
+#         full: NETWORK_NAME        (i "short:", si n'hi ha)
+# L'AMF l'envia després del registre (missatge NAS "Configuration Update Command").
+# La versió actual de docker_open5gs ja ho fa així (NETWORK_NAME al .env i un sed a
+# amf_init.sh); versions antigues hi tenen el nom escrit a mà. En desar-lo des del panell:
+#   amf.yaml      full: NETWORK_NAME (i short: NETWORK_NAME)
+#   amf_init.sh   sed amb el valor ENTRE COMETES (el de docker_open5gs no en porta i un nom
+#                 amb espais trencaria l'arrencada de l'AMF), al final, després dels altres sed
+#   .env          NETWORK_NAME=...
+# i cal recrear l'AMF. Caràcters: lletres i xifres ASCII, espai, punt i guió (1-32).
+# Open5GS el passa a UCS-2 byte a byte: accents o ñ (UTF-8) sortirien malament al mòbil;
+# i "|", "&", "$", ":" o "#" trencarien el sed, el .env o el YAML.
+NOM_RE_TXT = r'^[A-Za-z0-9]([A-Za-z0-9 .-]{0,30}[A-Za-z0-9.-])?$'
+NOM_ID = 'nom de la xarxa'
+NOM_ENV_COMMENT = '# Nom de la xarxa que veu el mòbil (panel5g)'
+NOM_SED = "sed -i 's|NETWORK_NAME|'\"$NETWORK_NAME\"'|g' install/etc/open5gs/amf.yaml"
+NOM_SED_RE = re.compile(r'^\s*sed\s+-i\s.*NETWORK_NAME.*amf\.yaml')
+
+
+def _nom_bloc(lines):
+    """(i, fi): línia "network_name:" i final (exclòs) del seu bloc, o (None, None)."""
+    i = next((n for n, l in enumerate(lines) if re.match(r'^\s*network_name\s*:\s*(#.*)?$', l)), None)
+    if i is None:
+        return None, None
+    ind, fi = _indent(lines[i]), len(lines)
+    for j in range(i + 1, len(lines)):
+        if lines[j].strip() and not lines[j].lstrip().startswith('#') and _indent(lines[j]) <= ind:
+            fi = j
+            break
+    return i, fi
+
+
+NOM_LINE = re.compile(r'^(\s*)(full|short)\s*:\s*(.*?)\s*(#.*)?$')
+
+
+def nom_amf_literal():
+    """Nom escrit a mà a amf.yaml (full:), o None si fa servir NETWORK_NAME del .env."""
+    try:
+        lines = _read_lines(_amf_paths()[0])
+    except OSError:
+        return None
+    i, fi = _nom_bloc(lines)
+    if i is None:
+        return None
+    for l in lines[i + 1:fi]:
+        m = NOM_LINE.match(l)
+        if m and m.group(2) == 'full':
+            v = m.group(3).strip('"\'')
+            return None if v == 'NETWORK_NAME' else v
+    return None
+
+
+def nom_amf_fitxers(prev=None):
+    """Línies noves de amf.yaml i amf_init.sh perquè l'AMF agafi NETWORK_NAME del .env.
+    prev: fitxers ja modificats en aquest mateix desament (p. ex. pel TAC)."""
+    prev = prev or {}
+    yml, init = _amf_paths()
+    out = {}
+    a = prev.get(yml) or _read_lines(yml)
+    i, fi = _nom_bloc(a)
+    if i is None:
+        raise ValueError('no trobo "network_name:" a amf/amf.yaml')
+    n = list(a)
+    full = False
+    for j in range(i + 1, fi):
+        m = NOM_LINE.match(n[j])
+        if m:
+            n[j] = f'{m.group(1)}{m.group(2)}: NETWORK_NAME'
+            full = full or m.group(2) == 'full'
+    if not full:
+        fills = [l for l in n[i + 1:fi] if l.strip() and not l.lstrip().startswith('#')]
+        ind = _indent(fills[0]) if fills else _indent(n[i]) + 4
+        n = n[:i + 1] + [' ' * ind + 'full: NETWORK_NAME'] + n[i + 1:]
+    if n != a:
+        out[yml] = n
+    s = prev.get(init) or _read_lines(init)
+    if not (has_block(s, NOM_ID) and any(l.strip() == NOM_SED for l in s)):
+        s2 = [l for l in strip_blocks(s, NOM_ID) if not NOM_SED_RE.match(l)]
+        k = next((x for x, l in enumerate(s2) if re.match(r'^\s*(cd\s+install/bin|exec\s)', l)), None)
+        if k is None:
+            raise ValueError('no trobo on acaba amf_init.sh ("cd install/bin" o "exec")')
+        while k > 0 and not s2[k - 1].strip():
+            k -= 1
+        ini, fi2 = _mk(NOM_ID, '')
+        out[init] = s2[:k] + [ini, NOM_SED, fi2] + s2[k:]
     return out
 
 

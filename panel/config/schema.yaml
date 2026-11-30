@@ -74,3 +74,6 @@ core:
     UPF_ADVERTISE_IP: {tipus: ipv4, etiqueta: "IP anunciada per l'UPF (N3)", nomes_cli: "Va amb la IP del core: es canvia per terminal al core amb sudo agent5g"}
     # amf.yaml (tai): un TAC o diversos separats per comes (un per gNB si en tenen de diferents)
     TAC:              {tipus: str, regex: "^[0-9]{1,8}(,[0-9]{1,8}){0,15}$", etiqueta: "Codis d'àrea acceptats (TAC, separats per comes)"}
+    # amf.yaml (network_name: full): el nom que l'AMF envia al mòbil després del registre.
+    # Només ASCII: Open5GS el passa a UCS-2 byte a byte (els accents sortirien malament).
+    NETWORK_NAME:     {tipus: str, regex: "^[A-Za-z0-9]([A-Za-z0-9 .-]{0,30}[A-Za-z0-9.-])?$", maxlength: 32, etiqueta: "Nom de la xarxa (el que mostra el mòbil)", error: "1-32 caràcters: lletres sense accents, xifres, espai, punt o guió (sense espai al principi ni al final)"}

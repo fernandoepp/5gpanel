@@ -226,6 +226,7 @@ function input(c) {
     a.type = 'number'; a.step = c.tipus === 'int' ? '1' : 'any';
     if (c.min != null) a.min = c.min; if (c.max != null) a.max = c.max;
   }
+  if (c.maxlength) a.maxlength = c.maxlength;
   return el('input', a);
 }
 

@@ -141,6 +141,19 @@ Copia de los tres ficheros antes de tocarlos. Queda pendiente recrear `amf` (bot
 Si el `.env` no tenía `TAC`, el panel muestra el número que había escrito en `amf.yaml`.
 La validación avisa si el TAC de algún gNB no está en la lista del core (el AMF lo rechazaría con «Cannot find Served TAI»).
 
+## Nombre de la red (amf.yaml)
+En *Paràmetres > Core*, «Nom de la xarxa»: el nombre que el AMF envía al móvil después del registro
+(campo `network_name` de `amf.yaml`, mensaje NAS «Configuration Update Command»). Muchos móviles muestran
+antes el nombre de la SIM o el de su propia lista de operadores por MCC/MNC, así que puede no verse.
+- Caracteres: letras sin acentos, cifras, espacio, punto y guion (1-32). Open5GS lo pasa a UCS-2 byte a byte,
+  así que una «ñ» o un acento saldrían mal.
+- `amf/amf.yaml`: `full:` (y `short:` si existe) pasan a `NETWORK_NAME`.
+- `amf/amf_init.sh`: el `sed` de `NETWORK_NAME` se cambia por uno con comillas (el de docker_open5gs no las
+  lleva y un nombre con espacios impedía arrancar el AMF) y va al final, entre marcas `# >>> panel5g: nom de la xarxa`.
+- `.env`: `NETWORK_NAME=…` (si no existía, se añade debajo de `TAC`/`MNC`).
+Copia de los ficheros antes de tocarlos. Queda pendiente recrear solo `amf` (botón **Aplicar**); los móviles
+ya registrados ven el nombre nuevo al volver a registrarse (modo avión y fuera).
+
 ## Patrón TDD (radio, ocudu)
 
 En *Paràmetres > Ràdio*, la tarjeta «Patró TDD» activa o desactiva el patrón del capítulo 7.

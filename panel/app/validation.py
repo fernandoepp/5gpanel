@@ -34,8 +34,10 @@ def check_field(spec, raw):
         return None, f'mínim {spec["min"]}'
     if 'max' in spec and v > spec['max']:
         return None, f'màxim {spec["max"]}'
+    if 'maxlength' in spec and len(raw) > spec['maxlength']:
+        return None, spec.get('error') or f'com a màxim {spec["maxlength"]} caràcters'
     if 'regex' in spec and not re.fullmatch(spec['regex'], raw):
-        return None, 'format invàlid'
+        return None, spec.get('error') or 'format invàlid'
     return v, None
 
 
