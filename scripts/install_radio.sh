@@ -18,7 +18,8 @@
 #   --radio IP             IP de este PC (por defecto, la de la ruta hacia el core)
 #   --emparejamiento F     fichero con el código de emparejamiento (en el core: sudo emparella-radio <nombre>);
 #                          sin esta opción se pide que lo pegues
-#   --ocudu DIR            dónde se clona ocudu (por defecto ~/ocudu del usuario)
+#   --ocudu DIR            dónde se clona ocudu (por defecto ~/ocudu del usuario, o el ocudu que ya
+#                          haya clonado en su carpeta personal, p. ej. ~/Escritorio/5g/ocudu)
 #   --sin-build            no construir la imagen ni arrancar el gNB (solo configurar + agente)
 #   --sin-agente           no instalar el agente del panel
 #   --forzar               volver a instalar el agente aunque ya esté
@@ -68,6 +69,14 @@ done
 SRC=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 USUARI="${SUDO_USER:-$(id -un)}"
 HOME_USUARI="$(getent passwd "$USUARI" | cut -d: -f6)"
+if [[ -z "$OCUDU" && ! -d "$HOME_USUARI/ocudu/.git" ]]; then
+    # ocudu ya clonado en otro sitio (p. ej. ~/Escritorio/5g/ocudu): usar ese y no clonar ni
+    # construir otra copia (~40 min y varios GB de disco)
+    for g in $(find "$HOME_USUARI" -maxdepth 4 -type d -name .git -path '*ocudu*' 2>/dev/null | sort); do
+        d="${g%/.git}"
+        if [[ -f "$d/docker/Dockerfile" ]]; then OCUDU="$d"; OCUDU_TROBAT=1; break; fi
+    done
+fi
 OCUDU="${OCUDU:-$HOME_USUARI/ocudu}"
 DOCKER_DIR="$OCUDU/docker"
 
@@ -166,6 +175,7 @@ else
     info "clonado en $OCUDU"
 fi
 [[ -f "$DOCKER_DIR/Dockerfile" ]] || error "no encuentro $DOCKER_DIR/Dockerfile"
+(( ${OCUDU_TROBAT:-0} )) && info "encontrado un ocudu ya instalado: se usa ese (otro sitio: --ocudu DIR)"
 
 # --- 3. docker-compose.yml unificado (guía, apartado 4.2 y Anexo A) ---------------
 pas 3 "docker/docker-compose.yml"
@@ -416,7 +426,17 @@ if (( AMB_BUILD )); then
     info "el mensaje 'pull access denied for ocudu/gnb' es normal: la imagen se construye aquí"
     (cd "$OCUDU" && docker compose -f docker/docker-compose.yml build) || error "la construcción de la imagen ha fallado"
     pas 7 "Arranque del gNB"
-    (cd "$OCUDU" && docker compose -f docker/docker-compose.yml up -d) || error "no se ha podido arrancar el gNB"
+    # un gNB de una instalación anterior: con el mismo nombre de contenedor pero de otra carpeta,
+    # "up" falla (nombre en uso); y uno fuera de Docker tiene ocupado el USRP
+    prj="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' ocudu_gnb 2>/dev/null || true)"
+    if docker inspect ocudu_gnb >/dev/null 2>&1 && [[ "$prj" != "$DOCKER_DIR" ]]; then
+        docker rm -f ocudu_gnb >/dev/null && info "quitado el contenedor ocudu_gnb anterior (${prj:-sin compose})"
+    fi
+    for pid in $(pgrep -x gnb || true); do
+        grep -qE 'docker|containerd' "/proc/$pid/cgroup" 2>/dev/null && continue
+        error "hay un gNB en marcha fuera de Docker (PID $pid, $(readlink -f /proc/$pid/exe 2>/dev/null)): páralo (Ctrl+C o sudo kill $pid) y vuelve a ejecutar este script"
+    done
+    (cd "$OCUDU" && docker compose -f docker/docker-compose.yml up -d --remove-orphans) || error "no se ha podido arrancar el gNB"
     info "en marcha: docker logs -f ocudu_gnb"
 else
     info "sin construir ni arrancar (--sin-build): cd $OCUDU && sudo docker compose -f docker/docker-compose.yml build && sudo docker compose -f docker/docker-compose.yml up -d"
