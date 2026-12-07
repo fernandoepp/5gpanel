@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_main)
+    findViewById<View>(R.id.root).padForSystemBars()
     txtLive = findViewById(R.id.txt_streaming_live)
 
     findViewById<View>(R.id.card_streaming).setOnClickListener {

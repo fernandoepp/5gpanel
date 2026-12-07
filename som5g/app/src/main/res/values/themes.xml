@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <style name="Theme.Som5g" parent="Theme.AppCompat.DayNight.DarkActionBar">
+  <!-- Sense barra d'acció: cada pantalla posa el seu títol i respecta les vores (Android 15) -->
+  <style name="Theme.Som5g" parent="Theme.AppCompat.DayNight.NoActionBar">
     <item name="colorPrimary">@color/som5g_primary</item>
     <item name="colorPrimaryDark">@color/som5g_primary_dark</item>
     <item name="colorAccent">@color/som5g_accent</item>

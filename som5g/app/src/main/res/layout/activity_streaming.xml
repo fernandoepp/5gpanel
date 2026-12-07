@@ -10,6 +10,13 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent" />
 
+  <!-- Capa de controls: rep el marge de la barra d'estat/càmera frontal i de la barra de navegació
+       (Android 15 dibuixa de vora a vora). La previsualització queda a pantalla completa. -->
+  <FrameLayout
+    android:id="@+id/overlay_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
   <!-- Dades en directe: el que s'està enviant de veritat -->
   <LinearLayout
     android:layout_width="wrap_content"
@@ -164,4 +171,5 @@
       android:minWidth="84dp" />
   </LinearLayout>
   </HorizontalScrollView>
+  </FrameLayout>
 </FrameLayout>
