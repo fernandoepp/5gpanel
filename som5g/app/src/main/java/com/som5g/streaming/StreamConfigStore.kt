@@ -43,6 +43,7 @@ class StreamConfigStore(context: Context) {
       audio = prefs.getBoolean("audio", d.audio),
       srtLatencyMs = prefs.getInt("srtLatencyMs", d.srtLatencyMs),
       autoQuality = prefs.getBoolean("autoQuality", d.autoQuality),
+      direct = prefs.getBoolean("direct", d.direct),
     ).let { if (it.validate().isEmpty()) it else d }
   }
 
@@ -64,6 +65,7 @@ class StreamConfigStore(context: Context) {
       .putBoolean("audio", c.audio)
       .putInt("srtLatencyMs", c.srtLatencyMs)
       .putBoolean("autoQuality", c.autoQuality)
+      .putBoolean("direct", c.direct)
       .apply()
   }
 

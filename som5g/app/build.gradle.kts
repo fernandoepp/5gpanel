@@ -4,14 +4,14 @@ plugins {
 
 android {
   namespace = "com.som5g"
-  compileSdk = 36
+  compileSdk = 37
 
   defaultConfig {
     applicationId = "com.som5g"
     minSdk = 26
     targetSdk = 36
-    versionCode = 5
-    versionName = "0.4.0"
+    versionCode = 6
+    versionName = "0.5.0"
   }
 
   buildTypes {
@@ -34,6 +34,7 @@ kotlin {
 dependencies {
   implementation(libs.androidx.appcompat)
   implementation(libs.rootencoder.library)
+  implementation(libs.rtspserver)
   implementation(libs.media3.exoplayer)
   implementation(libs.media3.exoplayer.rtsp)
   implementation(libs.media3.ui)

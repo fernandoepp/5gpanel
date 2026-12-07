@@ -27,5 +27,30 @@
     android:background="@drawable/overlay_box"
     android:padding="8dp"
     android:textSize="12sp" />
+
+  <Button
+    android:id="@+id/btn_clock"
+    android:layout_width="56dp"
+    android:layout_height="56dp"
+    android:layout_gravity="top|end"
+    android:layout_margin="8dp"
+    android:contentDescription="@string/player_clock"
+    android:text="⏱"
+    android:textSize="20sp" />
+
+  <!-- Rellotge per mesurar el retard de vidre a vidre: s'enfoca amb la càmera de l'emissor -->
+  <TextView
+    android:id="@+id/txt_clock"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="bottom|center_horizontal"
+    android:layout_margin="12dp"
+    android:background="#CC000000"
+    android:fontFamily="monospace"
+    android:padding="8dp"
+    android:textColor="#FFFFFF"
+    android:textSize="40sp"
+    android:textStyle="bold"
+    android:visibility="gone" />
   </FrameLayout>
 </FrameLayout>

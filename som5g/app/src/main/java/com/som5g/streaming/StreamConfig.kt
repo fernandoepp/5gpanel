@@ -33,6 +33,9 @@ data class StreamConfig(
   val srtLatencyMs: Int = 2000,
   /** Mode automàtic: resolució, fps i taxa segons el CQI de la ràdio (taula editable 1-15). */
   val autoQuality: Boolean = false,
+  /** Mode directe: el mòbil fa de servidor RTSP i l'altre mòbil el mira per la seva IP (el
+   *  trànsit fa ràdio -> UPF -> ràdio, sense passar pel servidor de vídeo del core). */
+  val direct: Boolean = false,
 ) {
 
   enum class Protocol(val defaultPort: Int) {
@@ -102,9 +105,13 @@ data class StreamConfig(
       orientation != other.orientation
 
   /** Cal tornar a connectar amb el servidor? */
-  fun needsReconnect(other: StreamConfig): Boolean = url() != other.url() || protocol != other.protocol
+  fun needsReconnect(other: StreamConfig): Boolean =
+    direct != other.direct || (!direct && (url() != other.url() || protocol != other.protocol))
 
   companion object {
+    /** Port del servidor RTSP del mòbil en mode directe. */
+    const val DIRECT_PORT = 8554
+    fun directUrl(ip: String) = "rtsp://$ip:$DIRECT_PORT/som5g"
     const val DEFAULT_SERVER = "172.22.0.60"
     val FPS_RANGE = 1..60
     val KBPS_RANGE = 100..50_000

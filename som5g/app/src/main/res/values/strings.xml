@@ -197,4 +197,17 @@
   <string name="nt_iperf_head">iperf3 a %1$s:%2$d · %3$s · %4$d s · %5$d flujo(s)</string>
   <string name="nt_iperf_result">Resultado: %1$s (%2$.1f MB en %3$.1f s)</string>
   <string name="viewer_detected_fmt">Servidor de vídeo encontrado en %1$s</string>
+  <string name="toast_viewer_in">Un móvil está viendo la emisión</string>
+  <string name="toast_direct_fmt">Modo directo: el otro móvil debe abrir %1$s</string>
+  <string name="notif_direct_fmt">Modo directo · %1$d viendo</string>
+  <string name="state_serving_fmt">● DIRECTO móvil a móvil · %1$d viendo</string>
+  <string name="direct_url_fmt">Para verlo desde otro móvil: Ver cámaras &gt; Ver un móvil directamente &gt; %1$s</string>
+  <string name="cfg_direct">Modo directo móvil a móvil (sin el servidor del core)</string>
+  <string name="cfg_direct_help">Este móvil hace de servidor de vídeo y el otro lo ve por su IP. El tráfico va igual por radio → UPF → radio, pero sin pasar por MediaMTX. Sirve para comparar latencias.</string>
+  <string name="viewer_direct">Ver un móvil directamente (IP del móvil que emite)</string>
+  <string name="viewer_direct_hint">p. ej. 192.168.100.2</string>
+  <string name="player_clock">Reloj para medir el retardo</string>
+  <string name="player_route_direct">móvil → UPF → móvil</string>
+  <string name="player_route_core">vía servidor del core</string>
+  <string name="player_rtt_fmt">Ruta: %1$s · RTT ping %2$s</string>
 </resources>

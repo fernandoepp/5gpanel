@@ -56,6 +56,22 @@ class StreamListActivity : AppCompatActivity() {
     list.adapter = adapter
     list.setOnItemClickListener { _, _, pos, _ -> open(items[pos].info.name) }
     findViewById<Button>(R.id.btn_list_refresh).setOnClickListener { prevBytes = emptyMap(); detectTried = false; poll() }
+    val etDirect = findViewById<EditText>(R.id.et_direct_ip)
+    val prefs = getSharedPreferences("viewer", MODE_PRIVATE)
+    etDirect.setText(prefs.getString("direct_ip", ""))
+    findViewById<Button>(R.id.btn_direct_open).setOnClickListener {
+      val ip = etDirect.text.toString().trim()
+      if (!StreamConfig.isValidHost(ip)) {
+        txtStatus.setText(R.string.err_server); return@setOnClickListener
+      }
+      prefs.edit().putString("direct_ip", ip).apply()
+      startActivity(
+        Intent(this, PlayerActivity::class.java)
+          .putExtra(PlayerActivity.EXTRA_HOST, ip)
+          .putExtra(PlayerActivity.EXTRA_PATH, "som5g")
+          .putExtra(PlayerActivity.EXTRA_DIRECT, true)
+      )
+    }
     findViewById<Button>(R.id.btn_manual_open).setOnClickListener {
       val p = etManual.text.toString().trim().trim('/')
       if (p.isNotEmpty()) open(p)

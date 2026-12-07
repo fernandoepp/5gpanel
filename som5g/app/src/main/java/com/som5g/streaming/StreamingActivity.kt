@@ -266,6 +266,7 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
       StreamService.State.RETRYING ->
         getString(R.string.state_retrying_fmt, s.retries, StreamService.RETRIES) to R.color.state_connecting
       StreamService.State.RESTARTING -> getString(R.string.state_restarting) to R.color.state_connecting
+      StreamService.State.SERVING -> getString(R.string.state_serving_fmt, s.viewers) to R.color.state_live
     }
     txtState.text = stateText
     txtState.setTextColor(ContextCompat.getColor(this, color))
@@ -279,7 +280,7 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
       txtAuto.visibility = View.GONE
     }
 
-    val live = s.state == StreamService.State.LIVE
+    val live = s.state == StreamService.State.LIVE || s.state == StreamService.State.SERVING
     txtFps.text = if (live) getString(R.string.fps_fmt, s.sentFps, cfg.fps)
     else getString(R.string.fps_idle_fmt, cfg.fps)
     val codecText = if (cfg.codec == StreamConfig.Codec.H264)
@@ -305,7 +306,8 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
       val dropped = s.stream.getStreamClient().getDroppedVideoFrames()
       txtNet.text = getString(R.string.net_fmt, (r.queueBytesOut / 1024).toInt(), net, dropped)
     }
-    txtUrl.text = cfg.url()
+    txtUrl.text = if (cfg.direct) getString(R.string.direct_url_fmt, s.directUrl() ?: getString(R.string.nt_no_ip))
+    else cfg.url()
 
     btnLive.setText(if (s.isStreaming) R.string.stop_live else R.string.go_live)
     btnLive.setBackgroundResource(if (s.isStreaming) R.drawable.btn_live else R.drawable.btn_idle)
@@ -329,6 +331,7 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
     val spProfile = v.findViewById<Spinner>(R.id.sp_profile)
     val cbAdaptive = v.findViewById<CheckBox>(R.id.cb_adaptive)
     val cbAutoCfg = v.findViewById<CheckBox>(R.id.cb_auto_cfg)
+    val cbDirect = v.findViewById<CheckBox>(R.id.cb_direct)
     v.findViewById<Button>(R.id.btn_cqi_table).setOnClickListener {
       startActivity(Intent(this, CqiTableActivity::class.java))
     }
@@ -361,6 +364,7 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
       spProfile.setSelection(c.profile.ordinal)
       cbAdaptive.isChecked = c.adaptiveBitrate
       cbAutoCfg.isChecked = c.autoQuality
+      cbDirect.isChecked = c.direct
       etSrt.setText(c.srtLatencyMs.toString())
       cbAudio.isChecked = c.audio
     }
@@ -381,6 +385,7 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
       audio = cbAudio.isChecked,
       srtLatencyMs = etSrt.text.toString().trim().toIntOrNull() ?: -1,
       autoQuality = cbAutoCfg.isChecked,
+      direct = cbDirect.isChecked,
     )
 
     fun refreshPreview() {
@@ -388,7 +393,10 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
       txtHelp.setText(protocolHelp(c.protocol))
       rowSrt.visibility = if (c.protocol == StreamConfig.Protocol.SRT) View.VISIBLE else View.GONE
       val problems = c.validate()
-      if (problems.isEmpty()) {
+      if (c.direct) {
+        txtUrlPrev.text = getString(R.string.direct_url_fmt, svc?.directUrl() ?: getString(R.string.nt_no_ip))
+        txtViewer.text = ""
+      } else if (problems.isEmpty()) {
         txtUrlPrev.text = c.url()
         txtViewer.text = getString(R.string.cfg_viewer_fmt, c.viewerUrl())
       } else {
@@ -413,6 +421,7 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
     spRes.onItemSelectedListener = selListener
     spOrient.onItemSelectedListener = selListener
     spCodec.onItemSelectedListener = selListener
+    cbDirect.setOnCheckedChangeListener { _, _ -> refreshPreview() }
     refreshPreview()
 
     btnTest.setOnClickListener {

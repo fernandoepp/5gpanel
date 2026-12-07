@@ -11,6 +11,19 @@
     android:paddingTop="8dp"
     android:paddingEnd="20dp">
 
+    <CheckBox
+      android:id="@+id/cb_direct"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="8dp"
+      android:text="@string/cfg_direct" />
+    <TextView
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:alpha="0.7"
+      android:text="@string/cfg_direct_help"
+      android:textSize="12sp" />
+
     <TextView style="@style/CfgLabel" android:text="@string/cfg_server" />
     <EditText
       android:id="@+id/et_server"
