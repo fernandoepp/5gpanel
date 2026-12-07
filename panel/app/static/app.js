@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v19';
+const VERSIO = 'v20';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -11,7 +11,7 @@ function mostraError(txt) {
 window.addEventListener('error', (e) => mostraError(`${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno}`));
 window.addEventListener('unhandledrejection', (e) => mostraError(String(e.reason && (e.reason.stack || e.reason.message) || e.reason)));
 let ME = null;
-let timerUpf = null, timerEstat = null, timerLogs = null, timerUE = null, timerGnb = null, timerVoip = null, timerRadio = null;
+let timerStr = null, timerUpf = null, timerEstat = null, timerLogs = null, timerUE = null, timerGnb = null, timerVoip = null, timerRadio = null;
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -112,6 +112,8 @@ function tab(nom) {
   document.querySelectorAll('.tab').forEach((t) => (t.hidden = t.id !== `tab-${nom}`));
   clearInterval(timerEstat); clearInterval(timerLogs); clearInterval(timerUE); clearInterval(timerGnb); clearInterval(timerRadio);
   clearInterval(timerVoip); timerVoip = null; clearInterval(timerUpf);
+  clearInterval(timerStr);
+  if (nom === 'streaming') { carregaStreaming(); timerStr = setInterval(() => $('#str-auto').checked && !document.hidden && !STR_ENVIANT && carregaStreaming(), 3000); }
   if (nom !== 'estat') refrescaEquips();
   if (nom === 'upf') { carregaUpf(); timerUpf = setInterval(() => $('#upf-auto-ref').checked && !document.hidden && carregaUpf(), 5000); }
   if (nom === 'estat') { carregaEstat(); timerEstat = setInterval(carregaEstat, 5000); }
@@ -1666,5 +1668,170 @@ async function carregaUpf() {
 }
 $('#upf-refresca').addEventListener('click', carregaUpf);
 $('#upf-desti').addEventListener('change', carregaUpf);
+
+// ------------------------------------------------------------ streaming
+// El servidor MediaMTX és al costat del UPF (core o PC del UPF). Les càmeres hi publiquen i el
+// visor fa WebRTC: la negociació (SDP) passa pel panell i el vídeo va directe al PC (UDP 8189).
+let STR_ENVIANT = false;
+const STR_TIPUS = { rtspSession: 'RTSP', srtConn: 'SRT', rtmpConn: 'RTMP', webRTCSession: 'WebRTC', rtspsSession: 'RTSPS' };
+function strUrls(ip, nom) {
+  return [['RTSP', `rtsp://${ip}:8554/${nom}`], ['SRT', `srt://${ip}:8890?streamid=publish:${nom}`], ['RTMP', `rtmp://${ip}:1935/${nom}`]];
+}
+function copiable(txt) {
+  return el('code', { class: 'copiable', title: 'Clica per copiar', onclick: (e) => {
+    navigator.clipboard && navigator.clipboard.writeText(txt).then(() => { e.target.classList.add('copiat'); setTimeout(() => e.target.classList.remove('copiat'), 900); });
+  } }, txt);
+}
+function ordreCamera(ip) {
+  // Mateix mètode que scripts/camera_simulada.sh: hora real (RTCTIME) amb ms, en hora local.
+  return 'OFF=$(( $(date -d "$(date +%F) 00:00:00" +%s) * -1 )); ' +
+    'ffmpeg -re -readrate_initial_burst 0 -f lavfi -i testsrc2=size=1280x720:rate=30 ' +
+    '-vf "settb=1/1000,setpts=\'RTCTIME/1000\',drawtext=text=\'%{pts\\:hms\\:$OFF}\':fontsize=72:fontcolor=white:box=1:boxcolor=black@0.7:x=40:y=40" ' +
+    `-c:v libx264 -preset veryfast -tune zerolatency -b:v 3M -maxrate 3M -bufsize 3M -g 30 -f rtsp -pkt_size 1200 rtsp://${ip}:8554/prova`;
+}
+async function accioStreaming(t, accio) {
+  if (accio === 'desactiva' && !confirm('Aturar el servidor de streaming? Les càmeres connectades es desconnecten.')) return;
+  STR_ENVIANT = true;
+  $('#str-llocs').prepend(el('p', { class: 'nota', id: 'str-treballant' }, accio === 'activa' ? 'Activant… (la primera vegada baixa la imatge de MediaMTX)' : 'Aturant…'));
+  let msg;
+  try {
+    const r = await api('POST', `/api/streaming/${t}`, { accio });
+    msg = el('p', { class: r.ok ? 'ok' : 'error' }, (r.passos || []).join(' · ') || 'Fet.');
+  } catch (e) { msg = el('p', { class: 'error' }, e.message); }
+  STR_ENVIANT = false;
+  await carregaStreaming();
+  $('#str-llocs').prepend(msg);
+}
+function filaCamera(t, c) {
+  const p = c.publicador || {};
+  const pista = (c.pistes || []).find(t => t.width) || (c.pistes || [])[0] || {};  // SRT: l'àudio pot anar primer
+  const prot = [STR_TIPUS[p.tipus] || p.tipus || '—', p.transport].filter(Boolean).join(' / ');
+  let perd = p.perdues_pct == null ? '—' : `${p.perdues_pct.toFixed(2)} % (${p.perduts})`;
+  if (p.descartats != null) perd += ` · ${p.descartats} sense recuperar`;      // SRT retransmet el que perd
+  if (p.frames_error) perd += ` · ${p.frames_error} imatges amb error`;
+  return el('tr', {},
+    el('td', {}, el('b', {}, c.nom), c.llest ? '' : el('span', { class: 'nota' }, ' (sense senyal)')),
+    el('td', {}, [pista.codec, pista.width ? `${pista.width}×${pista.height}` : null].filter(Boolean).join(' ') || '—'),
+    el('td', {}, prot),
+    el('td', { title: 'D\'on ve el vídeo. Amb el UPF al mateix PC, és la IP del UPF (fa NAT).' }, p.remot || '—'),
+    el('td', {}, mbps(p.bps)),
+    el('td', {}, perd),
+    el('td', { title: 'RTSP: variació del temps d\'arribada (jitter). SRT: temps d\'anada i tornada (RTT) i memòria intermèdia.' },
+      p.jitter_ms != null ? `jitter ${p.jitter_ms} ms` : p.rtt_ms != null ? `RTT ${p.rtt_ms} ms · buffer ${p.buffer_ms} ms` : '—'),
+    el('td', {}, String(c.lectors)),
+    el('td', {}, el('button', { type: 'button', class: 'primari', disabled: !c.llest, onclick: () => obreVisor(t, c.nom) }, 'Mira')));
+}
+async function carregaStreaming() {
+  const box = $('#str-llocs');
+  let d;
+  try { d = await api('GET', '/api/streaming'); }
+  catch (e) { box.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'error' }, e.message))); return; }
+  const admin = ME.rol === 'admin';
+  const cards = [];
+  if (!d.llocs.length) cards.push(el('div', { class: 'card' }, el('p', { class: 'nota' }, 'No hi ha cap core ni PC amb UPF.')));
+  for (const l of d.llocs) {
+    const x = l.dades;
+    const card = el('div', { class: 'card' });
+    if (!x) {
+      card.append(el('h2', {}, l.titol), el('p', { class: l.error && l.error.includes('no trobat') ? 'warn' : 'error' },
+        l.error && l.error.includes('no trobat') ? 'L\'agent d\'aquest equip no té streaming: actualitza l\'agent.' : l.error || 'sense resposta'));
+      cards.push(card); continue;
+    }
+    const viu = x.estat === 'running';
+    card.append(el('div', { class: 'cap-card' }, el('h2', {}, l.titol),
+      el('span', { class: `pastilla ${viu ? 'ok' : x.estat === 'absent' ? '' : 'error'}` }, viu ? 'en marxa' : x.estat === 'absent' ? 'aturat' : x.estat)));
+    card.append(kv([
+      ['UPF en aquest PC', x.upf_local ? `sí (${x.xarxa_upf.upf_ip}, xarxa ${x.xarxa_upf.subxarxa})` : 'no: els mòbils hi arriben per la IP del PC'],
+      ['Servidor dins la xarxa del UPF', x.ip_interna || '—'],
+      ['IP del PC', x.ip_host || '—'],
+    ]));
+    if (admin) card.append(el('div', { class: 'fila' }, viu
+      ? el('button', { type: 'button', onclick: () => accioStreaming(l.desti, 'desactiva') }, 'Atura el streaming')
+      : el('button', { type: 'button', class: 'primari', onclick: () => accioStreaming(l.desti, 'activa') }, 'Activa el streaming')));
+    if (x.error) card.append(el('p', { class: 'error' }, x.error));
+    if (viu) {
+      const ipMob = x.upf_local && x.ip_interna ? x.ip_interna : x.ip_host;
+      card.append(el('h3', {}, 'Càmeres'));
+      if (!x.camins.length) card.append(el('p', { class: 'nota' }, 'Cap càmera emetent. Publica amb una de les adreces de sota (el nom del final, p. ex. cam1, és el de la càmera).'));
+      else card.append(el('div', { class: 'taula-scroll' }, el('table', {},
+        el('thead', {}, el('tr', {}, ...['Càmera', 'Vídeo', 'Protocol', 'Origen', 'Taxa', 'Paquets perduts', 'Temps', 'Mirant', ''].map((h) => el('th', {}, h)))),
+        el('tbody', {}, x.camins.map((c) => filaCamera(l.desti, c))))));
+      const det = el('details', { open: !x.camins.length }, el('summary', {}, 'Com publicar una càmera'),
+        el('p', { class: 'nota' }, `Des d'un mòbil connectat al 5G: ${x.upf_local ? `${x.ip_interna} (dins la xarxa del UPF, el camí més curt) o ` : ''}${x.ip_host || 'la IP del PC'} (la IP del PC, també des de la LAN).`),
+        el('table', {}, el('tbody', {}, strUrls(ipMob, 'cam1').map(([k, u]) => el('tr', {}, el('th', {}, k), el('td', {}, copiable(u)))))),
+        el('p', { class: 'nota' }, 'Mòbil Android: una app que emeti (p. ex. Larix Broadcaster) amb l\'adreça SRT o RTSP. SRT aguanta millor les pèrdues de la ràdio.'),
+        el('p', { class: 'nota' }, 'Càmera simulada (un PC darrere d\'un router 5G, o un UE d\'UERANSIM): imatge de prova amb l\'hora sobreimpresa, per mesurar el retard:'),
+        copiable(ordreCamera(ipMob)));
+      card.append(det);
+    }
+    cards.push(card);
+  }
+  box.replaceChildren(...cards);
+}
+$('#str-refresca').addEventListener('click', carregaStreaming);
+
+// ---- visor WebRTC (WHEP) amb rellotge per mesurar el retard de punta a punta
+let VISOR = null;
+function horaMs(d = new Date()) {
+  const z = (n, w = 2) => String(n).padStart(w, '0');
+  return `${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}.${z(d.getMilliseconds(), 3)}`;
+}
+function tancaVisor() {
+  if (!VISOR) return;
+  clearInterval(VISOR.tStats); cancelAnimationFrame(VISOR.raf);
+  try { VISOR.pc.close(); } catch (_) { /* res */ }
+  VISOR.dlg.remove(); VISOR = null;
+}
+async function obreVisor(t, cami) {
+  tancaVisor();
+  const video = el('video', { autoplay: true, muted: true, playsinline: true, class: 'visor-video' });
+  const rellotge = el('div', { class: 'visor-rellotge' }, horaMs());
+  const stats = el('div', { class: 'visor-stats nota' }, 'Connectant…');
+  const dlg = el('dialog', { class: 'dlg-grafs dlg-visor', onclose: tancaVisor },
+    el('div', { class: 'dlg-cap' }, el('h2', {}, `Càmera ${cami}`), el('button', { type: 'button', onclick: () => dlg.close() }, 'Tanca')),
+    el('div', { class: 'dlg-cos' },
+      el('div', { class: 'visor' }, video, el('div', { class: 'visor-lateral' }, el('p', { class: 'nota' }, 'Rellotge d\'aquest ordinador'), rellotge, stats)),
+      el('p', { class: 'nota' }, 'Retard de punta a punta: apunta la càmera del mòbil a aquest rellotge (o fes servir la càmera simulada, que porta l\'hora sobreimpresa) i fes una captura de pantalla: la diferència entre el rellotge i l\'hora que surt al vídeo és el retard total (càmera, codificació, ràdio, core i visor). Cal que els rellotges dels dos equips estiguin sincronitzats (NTP).')));
+  document.body.append(dlg); dlg.showModal();
+  const pc = new RTCPeerConnection();
+  VISOR = { dlg, pc, raf: 0, tStats: 0, ant: null };
+  const tic = () => { rellotge.textContent = horaMs(); VISOR && (VISOR.raf = requestAnimationFrame(tic)); };
+  tic();
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.addTransceiver('audio', { direction: 'recvonly' });
+  pc.ontrack = (ev) => { if (ev.streams[0]) video.srcObject = ev.streams[0]; else if (!video.srcObject) video.srcObject = new MediaStream([ev.track]); };
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((res) => {               // sense "trickle": s'envien tots els candidats d'una
+      if (pc.iceGatheringState === 'complete') return res();
+      const f = () => pc.iceGatheringState === 'complete' && res();
+      pc.addEventListener('icegatheringstatechange', f); setTimeout(res, 2500);
+    });
+    const r = await api('POST', `/api/streaming/${t}/whep`, { cami, sdp: pc.localDescription.sdp });
+    await pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
+  } catch (e) { stats.textContent = `No s'ha pogut obrir: ${e.message}`; stats.className = 'visor-stats error'; return; }
+  VISOR.tStats = setInterval(async () => {
+    if (!VISOR) return;
+    const rep = await pc.getStats();
+    let v = null;
+    rep.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video') v = s; });
+    if (!v) { stats.textContent = `Connexió: ${pc.connectionState}`; return; }
+    const a = VISOR.ant; VISOR.ant = v;
+    const dt = a ? (v.timestamp - a.timestamp) / 1000 : 0;
+    const taxa = a && dt ? (8 * (v.bytesReceived - a.bytesReceived)) / dt : null;
+    const jb = a && v.jitterBufferEmittedCount > a.jitterBufferEmittedCount
+      ? (1000 * (v.jitterBufferDelay - a.jitterBufferDelay)) / (v.jitterBufferEmittedCount - a.jitterBufferEmittedCount) : null;
+    stats.replaceChildren(kv([
+      ['Connexió', pc.connectionState],
+      ['Resolució', v.frameWidth ? `${v.frameWidth}×${v.frameHeight}` : '—'],
+      ['Imatges/s', v.framesPerSecond != null ? String(Math.round(v.framesPerSecond)) : '—'],
+      ['Taxa', mbps(taxa)],
+      ['Paquets perduts', String(v.packetsLost ?? '—')],
+      ['Jitter (xarxa)', v.jitter != null ? `${Math.round(v.jitter * 1000)} ms` : '—'],
+      ['Memòria del visor', jb != null ? `${Math.round(jb)} ms` : '—'],
+      ['Congelacions', String(v.freezeCount ?? '—')],
+    ]));
+  }, 1000);
+}
 
 inici();

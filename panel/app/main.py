@@ -802,6 +802,47 @@ async def post_upf(t: str, request: Request, s=Depends(admin)):
     return await agent(t, 'POST', '/upf', s['user'], timeout=float(CFG.get('apply_timeout', 300)) + 60, json=cos)
 
 
+# ---------------------------------------------------------------- streaming (vídeo en directe)
+# Cada PC amb UPF (el core i els PCs de UPF separat) pot tenir un MediaMTX al costat del UPF.
+# El visor del panell fa WebRTC: aquí només passa la negociació (SDP); el vídeo va directe.
+CAMI_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+
+
+def _llocs_streaming():
+    return [t for t in targets() if rol(t) in ('core', 'upf')]
+
+
+@app.get('/api/streaming')
+async def get_streaming(s=Depends(current_user)):
+    llocs = _llocs_streaming()
+    res = await asyncio.gather(*(_safe(agent(t, 'GET', '/streaming', s['user'], timeout=20.0), None) for t in llocs))
+    return {'llocs': [{'desti': t, 'titol': titol(t), 'rol': rol(t), 'ip': AGENTS[t].get('ip'),
+                       'dades': d, 'error': e} for t, (d, e) in zip(llocs, res)]}
+
+
+@app.post('/api/streaming/{t}')
+async def post_streaming(t: str, request: Request, s=Depends(admin)):
+    if t not in _llocs_streaming():
+        raise HTTPException(404, 'aquest equip no té UPF')
+    body = await request.json()
+    if body.get('accio') not in ('activa', 'desactiva'):
+        raise HTTPException(400, 'acció invàlida')
+    return await agent(t, 'POST', '/streaming', s['user'], timeout=700.0, json={'accio': body['accio']})
+
+
+@app.post('/api/streaming/{t}/whep')
+async def post_streaming_whep(t: str, request: Request, s=Depends(current_user)):
+    if t not in _llocs_streaming():
+        raise HTTPException(404, 'aquest equip no té UPF')
+    if not secrets.compare_digest(request.headers.get('X-CSRF-Token', ''), s.get('csrf', '')):
+        raise HTTPException(403, 'token CSRF invàlid')       # mirar ho pot fer qualsevol usuari
+    body = await request.json()
+    cami, sdp = body.get('cami'), body.get('sdp')
+    if not isinstance(cami, str) or not CAMI_RE.match(cami) or not isinstance(sdp, str) or len(sdp) > 30000:
+        raise HTTPException(400, 'petició invàlida')
+    return await agent(t, 'POST', '/streaming/whep', s['user'], timeout=20.0, json={'cami': cami, 'sdp': sdp})
+
+
 @app.post('/api/project/{t}')
 async def project(t: str, request: Request, s=Depends(admin)):
     body = await request.json()

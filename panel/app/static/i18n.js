@@ -1983,6 +1983,218 @@
 "Font: estat en viu de l'AMF ({}); historial del log ({}). L'AMF diu que té {} gNB. Actualitzat {}.": [
 "Fuente: estado en vivo del AMF ({}); historial del log ({}). El AMF dice que tiene {} gNB. Actualizado {}.",
 "Source: live AMF state ({}); log history ({}). The AMF says it has {} gNB. Updated {}."
+],
+"Streaming": [
+"Streaming",
+"Streaming"
+],
+"Streaming de vídeo": [
+"Streaming de vídeo",
+"Video streaming"
+],
+"Càmeres en directe a través del 5G: el servidor (MediaMTX) és al costat del UPF i aquí se'n veu el vídeo i la qualitat.": [
+"Cámaras en directo a través del 5G: el servidor (MediaMTX) está junto al UPF y aquí se ve su vídeo y su calidad.",
+"Live cameras over 5G: the server (MediaMTX) sits next to the UPF and here you see the video and its quality."
+],
+"UPF en aquest PC": [
+"UPF en este PC",
+"UPF on this PC"
+],
+"sí ({}, xarxa {})": [
+"sí ({}, red {})",
+"yes ({}, network {})"
+],
+"no: els mòbils hi arriben per la IP del PC": [
+"no: los móviles llegan por la IP del PC",
+"no: phones reach it through the PC's IP"
+],
+"Servidor dins la xarxa del UPF": [
+"Servidor dentro de la red del UPF",
+"Server inside the UPF network"
+],
+"IP del PC": [
+"IP del PC",
+"PC IP"
+],
+"Atura el streaming": [
+"Parar el streaming",
+"Stop streaming"
+],
+"Activa el streaming": [
+"Activar el streaming",
+"Start streaming"
+],
+"Càmeres": [
+"Cámaras",
+"Cameras"
+],
+"Cap càmera emetent. Publica amb una de les adreces de sota (el nom del final, p. ex. cam1, és el de la càmera).": [
+"Ninguna cámara emitiendo. Publica con una de las direcciones de abajo (el nombre del final, p. ej. cam1, es el de la cámara).",
+"No camera streaming. Publish to one of the addresses below (the name at the end, e.g. cam1, is the camera's name)."
+],
+"Càmera": [
+"Cámara",
+"Camera"
+],
+"Vídeo": [
+"Vídeo",
+"Video"
+],
+"Protocol": [
+"Protocolo",
+"Protocol"
+],
+"Origen": [
+"Origen",
+"Source"
+],
+"Taxa": [
+"Tasa",
+"Bitrate"
+],
+"Paquets perduts": [
+"Paquetes perdidos",
+"Lost packets"
+],
+"Temps": [
+"Tiempos",
+"Timing"
+],
+"Mirant": [
+"Viendo",
+"Viewers"
+],
+"Mira": [
+"Ver",
+"Watch"
+],
+" (sense senyal)": [
+" (sin señal)",
+" (no signal)"
+],
+"jitter {} ms": [
+"jitter {} ms",
+"jitter {} ms"
+],
+"RTT {} ms · buffer {} ms": [
+"RTT {} ms · buffer {} ms",
+"RTT {} ms · buffer {} ms"
+],
+"Com publicar una càmera": [
+"Cómo publicar una cámara",
+"How to publish a camera"
+],
+"Des d'un mòbil connectat al 5G: {} (dins la xarxa del UPF, el camí més curt) o {} (la IP del PC, també des de la LAN).": [
+"Desde un móvil conectado al 5G: {} (dentro de la red del UPF, el camino más corto) o {} (la IP del PC, también desde la LAN).",
+"From a phone on 5G: {} (inside the UPF network, the shortest path) or {} (the PC's IP, also from the LAN)."
+],
+"Des d'un mòbil connectat al 5G: {} (la IP del PC, també des de la LAN).": [
+"Desde un móvil conectado al 5G: {} (la IP del PC, también desde la LAN).",
+"From a phone on 5G: {} (the PC's IP, also from the LAN)."
+],
+"Mòbil Android: una app que emeti (p. ex. Larix Broadcaster) amb l'adreça SRT o RTSP. SRT aguanta millor les pèrdues de la ràdio.": [
+"Móvil Android: una app que emita (p. ej. Larix Broadcaster) con la dirección SRT o RTSP. SRT aguanta mejor las pérdidas de la radio.",
+"Android phone: a broadcasting app (e.g. Larix Broadcaster) with the SRT or RTSP address. SRT copes better with radio losses."
+],
+"Càmera simulada (un PC darrere d'un router 5G, o un UE d'UERANSIM): imatge de prova amb l'hora sobreimpresa, per mesurar el retard:": [
+"Cámara simulada (un PC detrás de un router 5G, o un UE de UERANSIM): imagen de prueba con la hora sobreimpresa, para medir el retardo:",
+"Simulated camera (a PC behind a 5G router, or a UERANSIM UE): test pattern with the time overlaid, to measure the delay:"
+],
+"Clica per copiar": [
+"Pulsa para copiar",
+"Click to copy"
+],
+"No hi ha cap core ni PC amb UPF.": [
+"No hay ningún core ni PC con UPF.",
+"There is no core or PC with a UPF."
+],
+"L'agent d'aquest equip no té streaming: actualitza l'agent.": [
+"El agente de este equipo no tiene streaming: actualiza el agente.",
+"This machine's agent has no streaming: update the agent."
+],
+"Aturar el servidor de streaming? Les càmeres connectades es desconnecten.": [
+"¿Parar el servidor de streaming? Las cámaras conectadas se desconectan.",
+"Stop the streaming server? Connected cameras will be disconnected."
+],
+"Activant… (la primera vegada baixa la imatge de MediaMTX)": [
+"Activando… (la primera vez descarga la imagen de MediaMTX)",
+"Starting… (the first time it downloads the MediaMTX image)"
+],
+"Fet.": [
+"Hecho.",
+"Done."
+],
+"D'on ve el vídeo. Amb el UPF al mateix PC, és la IP del UPF (fa NAT).": [
+"De dónde viene el vídeo. Con el UPF en el mismo PC, es la IP del UPF (hace NAT).",
+"Where the video comes from. With the UPF on the same PC, it is the UPF's IP (it does NAT)."
+],
+"RTSP: variació del temps d'arribada (jitter). SRT: temps d'anada i tornada (RTT) i memòria intermèdia.": [
+"RTSP: variación del tiempo de llegada (jitter). SRT: tiempo de ida y vuelta (RTT) y memoria intermedia.",
+"RTSP: arrival time variation (jitter). SRT: round-trip time (RTT) and buffer."
+],
+"Càmera {}": [
+"Cámara {}",
+"Camera {}"
+],
+"Rellotge d'aquest ordinador": [
+"Reloj de este ordenador",
+"This computer's clock"
+],
+"Connectant…": [
+"Conectando…",
+"Connecting…"
+],
+"Retard de punta a punta: apunta la càmera del mòbil a aquest rellotge (o fes servir la càmera simulada, que porta l'hora sobreimpresa) i fes una captura de pantalla: la diferència entre el rellotge i l'hora que surt al vídeo és el retard total (càmera, codificació, ràdio, core i visor). Cal que els rellotges dels dos equips estiguin sincronitzats (NTP).": [
+"Retardo de extremo a extremo: apunta la cámara del móvil a este reloj (o usa la cámara simulada, que lleva la hora sobreimpresa) y haz una captura de pantalla: la diferencia entre el reloj y la hora que sale en el vídeo es el retardo total (cámara, codificación, radio, core y visor). Los relojes de los dos equipos deben estar sincronizados (NTP).",
+"End-to-end delay: point the phone camera at this clock (or use the simulated camera, which has the time overlaid) and take a screenshot: the difference between the clock and the time shown in the video is the total delay (camera, encoding, radio, core and viewer). Both machines' clocks must be synchronised (NTP)."
+],
+"No s'ha pogut obrir: {}": [
+"No se ha podido abrir: {}",
+"Could not open: {}"
+],
+"Connexió: {}": [
+"Conexión: {}",
+"Connection: {}"
+],
+"Connexió": [
+"Conexión",
+"Connection"
+],
+"Resolució": [
+"Resolución",
+"Resolution"
+],
+"Imatges/s": [
+"Imágenes/s",
+"Frames/s"
+],
+"Jitter (xarxa)": [
+"Jitter (red)",
+"Jitter (network)"
+],
+"Memòria del visor": [
+"Memoria del visor",
+"Viewer buffer"
+],
+"Congelacions": [
+"Congelaciones",
+"Freezes"
+],
+"aquesta càmera no emet ara": [
+"esta cámara no emite ahora",
+"this camera is not streaming now"
+],
+"el streaming no és en marxa": [
+"el streaming no está en marcha",
+"streaming is not running"
+],
+"{} · {} sense recuperar": [
+"{} · {} sin recuperar",
+"{} · {} not recovered"
+],
+"{} · {} imatges amb error": [
+"{} · {} imágenes con error",
+"{} · {} frames with errors"
 ]
 };
   // entrades amb parts variables ({} o {0}{1}...) -> expressions regulars
