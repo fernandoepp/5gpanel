@@ -58,6 +58,17 @@ class StreamConfigTest {
   }
 
   @Test
+  fun portraitSwapsSizeAndDefaultPathIsPerPhone() {
+    val c = StreamConfig(resolution = StreamConfig.Resolution.HD720, orientation = StreamConfig.VideoOrientation.PORTRAIT)
+    assertEquals(720, c.encodedWidth)
+    assertEquals(1280, c.encodedHeight)
+    assertTrue(StreamConfig().needsRestart(c))
+    assertEquals("som5g_sm_a556b", StreamConfig.defaultPathFor("SM-A556B"))
+    assertEquals("som5g", StreamConfig.defaultPathFor("  "))
+    assertTrue(StreamConfig(path = StreamConfig.defaultPathFor("Pixel 8 Pro")).validate().isEmpty())
+  }
+
+  @Test
   fun defaultsLikeLarix() {
     val d = StreamConfig()
     assertEquals(StreamConfig.Protocol.RTSP_TCP, d.protocol)

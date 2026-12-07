@@ -15,6 +15,8 @@ data class StreamConfig(
   /** Nom del camí a MediaMTX (es veurà així a la pestanya Streaming del panell). */
   val path: String = "cam1",
   val resolution: Resolution = Resolution.HD720,
+  /** Orientació del vídeo enviat (la pantalla pot girar lliurement). */
+  val orientation: VideoOrientation = VideoOrientation.LANDSCAPE,
   val fps: Int = 30,
   /** Taxa de vídeo objectiu, en kbit/s. */
   val videoKbps: Int = 2500,
@@ -41,6 +43,12 @@ data class StreamConfig(
   }
 
   enum class Codec { H264, H265 }
+
+  enum class VideoOrientation(val rotation: Int) { LANDSCAPE(0), PORTRAIT(90) }
+
+  /** Mida real del vídeo enviat (en vertical s'intercanvien amplada i alçada). */
+  val encodedWidth: Int get() = if (orientation == VideoOrientation.PORTRAIT) resolution.height else resolution.width
+  val encodedHeight: Int get() = if (orientation == VideoOrientation.PORTRAIT) resolution.width else resolution.height
 
   /** Perfils H.264 (valors de MediaCodecInfo.CodecProfileLevel). En H.265 s'usa Main sempre. */
   enum class Profile(val avcValue: Int) { HIGH(8), MAIN(2), BASELINE(1) }
@@ -88,7 +96,8 @@ data class StreamConfig(
   /** Cal reiniciar el codificador (i, si s'emet, l'emissió) per passar de `this` a `other`? */
   fun needsRestart(other: StreamConfig): Boolean =
     resolution != other.resolution || fps != other.fps || keyframeSec != other.keyframeSec ||
-      codec != other.codec || audio != other.audio || profile != other.profile
+      codec != other.codec || audio != other.audio || profile != other.profile ||
+      orientation != other.orientation
 
   /** Cal tornar a connectar amb el servidor? */
   fun needsReconnect(other: StreamConfig): Boolean = url() != other.url() || protocol != other.protocol
@@ -112,6 +121,13 @@ data class StreamConfig(
     }
 
     private val IPV6_RE = Regex("^[0-9A-Fa-f:]{2,39}$")
+
+    /** Nom de camí per defecte propi de cada mòbil ("som5g_" + model), perquè dues càmeres no
+     *  publiquin al mateix camí: MediaMTX expulsa la primera i entren en bucle de reconnexió. */
+    fun defaultPathFor(model: String): String {
+      val clean = model.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(24)
+      return if (clean.isEmpty()) "som5g" else "som5g_$clean"
+    }
 
     private fun hostForUrl(h: String) = if (h.contains(':')) "[$h]" else h
   }

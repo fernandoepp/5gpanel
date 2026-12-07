@@ -103,12 +103,17 @@
     android:textSize="12sp"
     android:textStyle="bold" />
 
-  <!-- Controls ràpids: fps, resolució i taxa (es poden canviar en directe) -->
-  <LinearLayout
+  <!-- Controls ràpids: fps, resolució i taxa (es poden canviar en directe).
+       Dins d'un HorizontalScrollView perquè càpiguen també amb el mòbil en vertical. -->
+  <HorizontalScrollView
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:layout_gravity="bottom|start"
     android:layout_margin="8dp"
+    android:scrollbars="none">
+  <LinearLayout
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
     android:background="@drawable/overlay_box"
     android:gravity="center_vertical"
     android:orientation="horizontal"
@@ -158,4 +163,5 @@
       android:layout_height="wrap_content"
       android:minWidth="84dp" />
   </LinearLayout>
+  </HorizontalScrollView>
 </FrameLayout>

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="main_subtitle">Eines per a la xarxa 5G del laboratori</string>
-  <string name="tool_streaming">📹  Vídeo en directe (streaming)</string>
-  <string name="tool_streaming_desc">Envia la càmera al servidor de vídeo del core per SRT o RTSP.</string>
+  <string name="tool_streaming">Emetre vídeo</string>
+  <string name="tool_streaming_desc">Envia la càmera al servidor de vídeo del core. Continua emetent en segon pla.</string>
   <string name="main_more_tools">Properament: més eines 5G.</string>
   <string name="version_fmt">Versió %1$s</string>
   <string name="switch_camera">Canviar de càmera</string>
@@ -67,4 +67,26 @@
   <string name="cfg_profile">Perfil H.264 (High = més qualitat per bit)</string>
   <string name="cfg_adaptive">Taxa adaptativa: baixar sola si la xarxa no dona l\'abast</string>
   <string name="adapted_fmt">%1$s (adaptada, màx. %2$s)</string>
+  <string name="main_section_video">Vídeo</string>
+  <string name="tool_viewer">Veure càmeres</string>
+  <string name="tool_viewer_desc">Llista les càmeres que emeten al core i mira-les, com al panell.</string>
+  <string name="cfg_orientation">Orientació del vídeo enviat</string>
+  <string name="orient_landscape">Horitzontal</string>
+  <string name="orient_portrait">Vertical</string>
+  <string name="notif_channel">Emissió de vídeo</string>
+  <string name="notif_live_fmt">En directe: %1$s</string>
+  <string name="notif_text_fmt">%1$d/%2$d fps · %3$s · %4$s</string>
+  <string name="viewer_refresh">Actualitzar</string>
+  <string name="viewer_empty">No hi ha cap càmera emetent.</string>
+  <string name="viewer_count_fmt">Càmeres emetent: %1$d (s\'actualitza cada 3 s)</string>
+  <string name="viewer_error_fmt">No es pot llegir la llista (%1$s): %2$s. Cal el kit de streaming amb mètriques (port 9998). Pots veure una càmera escrivint-ne el nom a sota.</string>
+  <string name="viewer_ready">● EMETENT</string>
+  <string name="viewer_waiting">esperant</string>
+  <string name="viewer_detail_fmt">%1$s · %2$d mirant</string>
+  <string name="viewer_manual">Veure pel nom</string>
+  <string name="viewer_manual_hint">nom del camí (p. ex. cam1)</string>
+  <string name="viewer_watch">Veure</string>
+  <string name="player_buffering">Carregant…</string>
+  <string name="player_ended">La càmera ha deixat d\'emetre</string>
+  <string name="player_error_fmt">Error (%1$s), reintentant…</string>
 </resources>

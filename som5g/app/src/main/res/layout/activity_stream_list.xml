@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:orientation="vertical"
+  android:padding="12dp">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <EditText
+      android:id="@+id/et_list_server"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:hint="@string/cfg_server_hint"
+      android:importantForAutofill="no"
+      android:inputType="textUri" />
+
+    <Button
+      android:id="@+id/btn_list_refresh"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:text="@string/viewer_refresh" />
+  </LinearLayout>
+
+  <TextView
+    android:id="@+id/txt_list_status"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingTop="4dp"
+    android:paddingBottom="8dp"
+    android:textSize="12sp" />
+
+  <ListView
+    android:id="@+id/list_streams"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:divider="@android:color/transparent"
+    android:dividerHeight="8dp" />
+
+  <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="8dp"
+    android:text="@string/viewer_manual"
+    android:textSize="12sp"
+    android:textStyle="bold" />
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <EditText
+      android:id="@+id/et_manual_path"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:hint="@string/viewer_manual_hint"
+      android:importantForAutofill="no"
+      android:inputType="text" />
+
+    <Button
+      android:id="@+id/btn_manual_open"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:text="@string/viewer_watch" />
+  </LinearLayout>
+</LinearLayout>
