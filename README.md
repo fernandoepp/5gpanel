@@ -286,6 +286,25 @@ Agente del core: `GET /upf`, `POST /upf {accio: separa|ajunta|auto}`, `GET /upfs
 Agente del UPF: `POST /upf_configura`, `GET /upf_estat`, `GET /upf_metriques`. Si `core5g.sh` se ejecuta con
 el extra «sense UPF», sigue funcionando: ajuntar desde el panel también quita sus marcas `# core5g: sense UPF`.
 
+## Streaming de vídeo (pestaña Streaming, en pruebas)
+
+Un servidor MediaMTX (contenedor `streaming5g`, imagen `bluenviron/mediamtx:1.21.4`) al lado del UPF.
+El agente lo crea con `docker run` (no toca el compose del core) en la red Docker del contenedor `upf`
+con la IP `x.y.z.60`, y además publica sus puertos en la IP del PC.
+
+- **Publicar** (mòvil con Larix Broadcaster, o `scripts/camera_simulada.sh`):
+  `rtsp://IP:8554/<cam>`, `srt://IP:8890?streamid=publish:<cam>`, `rtmp://IP:1935/<cam>`.
+  Con el UPF en el mismo PC, el móvil puede usar la IP interna (`172.22.0.60`); si no, la IP del PC.
+- **Ver**: botón *Mira* (WebRTC). La negociación (SDP) pasa por panel → agente; el vídeo va directo
+  del navegador al PC (UDP 8189, TCP 8889).
+- **Medir**: la tabla muestra tasa, paquetes perdidos, jitter (RTSP) o RTT y buffer (SRT); el visor,
+  imágenes/s, pérdidas, buffer y congelaciones. Retardo de extremo a extremo: la cámara simulada lleva
+  la hora (ms) sobreimpresa y el visor muestra el reloj del ordenador; una captura da la diferencia.
+- Agente: `GET /streaming`, `POST /streaming {"accio": "activa"|"desactiva"}`, `POST /streaming/whep`.
+  Configurable en el json del agente: `"streaming": {"permes", "imatge", "sufix", "ports_host"}`.
+- Puertos del PC: 8554/tcp, 8000-8001/udp (RTSP), 1935/tcp (RTMP), 8888/tcp (HLS), 8889/tcp y
+  8189/udp (WebRTC), 8890/udp (SRT). Publicar y mirar no piden contraseña (laboratorio); la API sí.
+
 ## Idioma del panel (ES / EN / CAT)
 Arriba a la derecha hay un selector **ES · EN · CAT**. Se recuerda en el navegador (`localStorage`), y la primera
 vez se elige por el idioma del navegador (castellano si no es catalán ni inglés). El panel está escrito en catalán;

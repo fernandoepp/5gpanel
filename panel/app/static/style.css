@@ -255,3 +255,13 @@ label.nomes-cli { cursor: help; }
                  padding: 6px 9px; border-radius: 6px; cursor: pointer; letter-spacing: .02em; }
 #idioma button:hover { color: var(--fg); background: var(--soft); }
 #idioma button.actiu { background: var(--accent); color: var(--accent-fg); }
+/* streaming */
+code.copiable { cursor: pointer; word-break: break-all; background: var(--card-solid); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; display: inline-block; }
+code.copiable.copiat { border-color: var(--ok); }
+.taula-scroll { overflow-x: auto; }
+dialog.dlg-visor { width: min(1280px, 96vw); }
+.visor { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+@media (max-width: 860px) { .visor { grid-template-columns: 1fr; } }
+.visor-video { width: 100%; max-height: 68vh; background: #000; border-radius: 8px; aspect-ratio: 16 / 9; }
+.visor-lateral .kv { font-size: 13px; }
+.visor-rellotge { font: 600 30px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 10px 12px; border-radius: 8px; background: #000; color: #fff; margin-bottom: 12px; }

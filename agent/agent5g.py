@@ -1654,6 +1654,303 @@ def voip_desplega(accio):
     return {'accio': accio, 'inici': VOIP_JOB['inici']}
 
 
+# ---------------------------------------------------------------- streaming (vídeo en directe)
+# Un servidor MediaMTX (contenidor a part, no toca el compose del core) al costat del UPF:
+# les càmeres (mòbils o ffmpeg) hi publiquen per RTSP, SRT o RTMP a través del 5G i el panell
+# el mira per WebRTC. Les estadístiques (pèrdues, jitter, RTT) surten de l'API de MediaMTX.
+STREAM_PATH_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+STREAM_PORTS = [('8554', 'tcp'), ('8000', 'udp'), ('8001', 'udp'), ('1935', 'tcp'),
+                ('8888', 'tcp'), ('8889', 'tcp'), ('8189', 'udp'), ('8890', 'udp')]
+STREAM_LOCK = threading.Lock()
+STREAM_MOSTRES = {}          # id de sessió -> (instant, bytes rebuts): per calcular la taxa
+
+
+def stream_cfg():
+    s = dict(CFG.get('streaming') or {})
+    s.setdefault('permes', CFG.get('role') in ('core', 'upf'))
+    s.setdefault('contenidor', 'streaming5g')
+    s.setdefault('imatge', 'bluenviron/mediamtx:1.21.4')
+    s.setdefault('sufix', 60)                # IP dins la xarxa del UPF: x.y.z.60
+    s.setdefault('ports_host', True)         # també a la IP del PC (LAN o UPF remot)
+    s.setdefault('dir', os.path.join(os.path.dirname(CFG['audit_log']) or '/var/lib/agent5g', 'streaming'))
+    return s
+
+
+def _stream_ip_host():
+    try:
+        v = read_env().get('DOCKER_HOST_IP')
+        if _ip_ok(v):
+            return v
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        pass
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('192.0.2.1', 9))              # no envia res: només tria la interfície
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except OSError:
+        return None
+
+
+def _stream_xarxa_upf():
+    """Xarxa Docker del contenidor upf d'aquest PC (on surt el trànsit dels mòbils)."""
+    rc, out = run([CFG['docker_bin'], 'inspect', '-f', '{{json .NetworkSettings.Networks}}', 'upf'], timeout=15)
+    if rc != 0:
+        return None
+    try:
+        xs = json.loads(out)
+    except ValueError:
+        return None
+    for nom, x in (xs or {}).items():
+        ip = x.get('IPAddress')
+        if not ip:
+            continue
+        rc, sub = run([CFG['docker_bin'], 'network', 'inspect', '-f',
+                       '{{range .IPAM.Config}}{{.Subnet}} {{end}}', nom], timeout=15)
+        for c in (sub.split() if rc == 0 else []):
+            try:
+                net = ipaddress.ip_network(c, strict=False)
+            except ValueError:
+                continue
+            if net.version == 4 and ipaddress.ip_address(ip) in net:
+                return {'xarxa': nom, 'subxarxa': str(net), 'upf_ip': ip}
+    return None
+
+
+def _stream_ip(xarxa, sufix):
+    net = ipaddress.ip_network(xarxa['subxarxa'])
+    ip = net.network_address + int(sufix)
+    if ip not in net or ip == net.broadcast_address:
+        raise ValueError(f'el sufix {sufix} no cap a {net}')
+    return str(ip)
+
+
+def _stream_api_pass(s):
+    f = os.path.join(s['dir'], 'api.pass')
+    try:
+        with open(f) as h:
+            p = h.read().strip()
+        if p:
+            return p
+    except OSError:
+        pass
+    import secrets
+    os.makedirs(s['dir'], mode=0o700, exist_ok=True)
+    p = secrets.token_urlsafe(18)
+    with open(f, 'w') as h:
+        h.write(p)
+    os.chmod(f, 0o600)
+    return p
+
+
+def _stream_yaml(api_pass, hosts):
+    # Publicar i mirar: obert (xarxa de laboratori). L'API només amb l'usuari de l'agent.
+    llista = ', '.join(json.dumps(h) for h in hosts if h)
+    return f"""# GENERAT per agent5g (panel5g): es reescriu cada cop que s'activa el streaming
+logLevel: info
+api: yes
+apiAddress: :9997
+metrics: yes
+metricsAddress: :9998
+pprof: no
+playback: no
+rtsp: yes
+rtspAddress: :8554
+rtpAddress: :8000
+rtcpAddress: :8001
+rtmp: yes
+rtmpAddress: :1935
+hls: yes
+hlsAddress: :8888
+hlsVariant: lowLatency
+webrtc: yes
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+webrtcAdditionalHosts: [{llista}]
+srt: yes
+srtAddress: :8890
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+      - action: read
+      - action: metrics  # llista de càmeres per a l'app SOM5G (només lectura)
+  - user: agent5g
+    pass: {json.dumps(api_pass)}
+    ips: []
+    permissions:
+      - action: api
+paths:
+  all_others:
+"""
+
+
+def _stream_contenidor(s):
+    rc, out = run([CFG['docker_bin'], 'inspect', '-f',
+                   '{{.State.Status}}|{{range $k, $v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}|{{.Config.Image}}',
+                   s['contenidor']], timeout=15)
+    if rc != 0:
+        return {'estat': 'absent'}
+    est, xs, img = (out.strip().split('|') + ['', '', ''])[:3]
+    ips = dict(p.split('=', 1) for p in xs.split() if '=' in p)
+    return {'estat': est, 'xarxes': ips, 'imatge': img}
+
+
+def _stream_api(s, ip, cami, metode='GET', cos=None, tipus=None, timeout=5):
+    import base64
+    import urllib.request
+    req = urllib.request.Request(f'http://{ip}:{9997 if cami.startswith("/v3/") else 8889}{cami}',
+                                 data=cos, method=metode)
+    if cami.startswith('/v3/'):
+        tok = base64.b64encode(f'agent5g:{_stream_api_pass(s)}'.encode()).decode()
+        req.add_header('Authorization', 'Basic ' + tok)
+    if tipus:
+        req.add_header('Content-Type', tipus)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=timeout) as r:
+        return r.status, r.read()
+
+
+def _stream_taxa(sid, b):
+    import time
+    t = time.monotonic()
+    ant = STREAM_MOSTRES.get(sid)
+    STREAM_MOSTRES[sid] = (t, b)
+    if not ant or t - ant[0] < 0.5 or b < ant[1]:
+        return None
+    return round(8 * (b - ant[1]) / (t - ant[0]))
+
+
+def streaming_estat():
+    s = stream_cfg()
+    if not s['permes']:
+        raise LookupError
+    c = _stream_contenidor(s)
+    xu = _stream_xarxa_upf()
+    host = _stream_ip_host()
+    ip_int = None
+    if c.get('xarxes'):
+        ip_int = next((v for k, v in c['xarxes'].items() if xu and k == xu['xarxa']), None) \
+            or next(iter(c['xarxes'].values()), None)
+    out = {'permes': True, 'contenidor': s['contenidor'], 'imatge': s['imatge'], 'estat': c['estat'],
+           'upf_local': xu is not None, 'xarxa_upf': xu, 'ip_interna': ip_int, 'ip_host': host,
+           'ports_host': s['ports_host'], 'camins': [], 'error': None}
+    if c['estat'] != 'running' or not ip_int:
+        return out
+    try:
+        _, pb = _stream_api(s, ip_int, '/v3/paths/list?itemsPerPage=100')
+        sess = {}
+        for tipus in ('rtspsessions', 'srtconns', 'rtmpconns', 'webrtcsessions'):
+            try:
+                _, b = _stream_api(s, ip_int, f'/v3/{tipus}/list?itemsPerPage=200')
+                for it in json.loads(b).get('items') or []:
+                    sess[it.get('id')] = (tipus, it)
+            except (OSError, ValueError):
+                pass
+        for p in json.loads(pb).get('items') or []:
+            src = p.get('source') or {}
+            tipus, it = sess.get(src.get('id'), (None, {}))
+            pub = {'tipus': src.get('type'), 'remot': it.get('remoteAddr'),
+                   'transport': it.get('transport'),
+                   'bps': _stream_taxa(src.get('id') or p.get('name'), int(p.get('bytesReceived') or 0)),
+                   'bytes': p.get('bytesReceived'), 'frames_error': p.get('inboundFramesInError')}
+            if tipus == 'rtspsessions':
+                rebuts, perduts = it.get('rtpPacketsReceived') or 0, it.get('rtpPacketsLost') or 0
+                pub.update(paquets=rebuts, perduts=perduts,
+                           perdues_pct=round(100 * perduts / (rebuts + perduts), 2) if rebuts + perduts else None,
+                           jitter_ms=round((it.get('rtpPacketsJitter') or 0) / 90.0, 2))  # vídeo: rellotge 90 kHz
+            elif tipus == 'srtconns':
+                rebuts, perduts = it.get('packetsReceived') or 0, it.get('packetsReceivedLoss') or 0
+                pub.update(paquets=rebuts, perduts=perduts,
+                           perdues_pct=round(100 * perduts / rebuts, 2) if rebuts else None,
+                           retransmesos=it.get('packetsReceivedRetrans'), descartats=it.get('packetsReceivedDrop'),
+                           rtt_ms=round(it.get('msRTT') or 0, 1), buffer_ms=it.get('msReceiveBuf'),
+                           latencia_srt_ms=it.get('msReceiveTsbPdDelay'),
+                           mbps_srt=round(it.get('mbpsReceiveRate') or 0, 2))
+            pistes = [{'codec': t.get('codec'), **(t.get('codecProps') or {})} for t in p.get('tracks2') or []] \
+                or [{'codec': t} for t in p.get('tracks') or []]
+            out['camins'].append({'nom': p.get('name'), 'llest': bool(p.get('ready')),
+                                  'des_de': p.get('readyTime'), 'pistes': pistes,
+                                  'lectors': len(p.get('readers') or []), 'publicador': pub})
+        vius = {(p['nom']) for p in out['camins']} | set(sess)
+        for k in [k for k in STREAM_MOSTRES if k not in vius]:
+            STREAM_MOSTRES.pop(k, None)
+    except (OSError, ValueError) as e:
+        out['error'] = f'API de MediaMTX: {type(e).__name__}'
+    return out
+
+
+def streaming_aplica(accio):
+    s = stream_cfg()
+    if not s['permes']:
+        raise LookupError
+    if accio not in ('activa', 'desactiva'):
+        raise ValueError('acció invàlida')
+    passos = []
+    if accio == 'desactiva':
+        rc, out = run([CFG['docker_bin'], 'rm', '-f', s['contenidor']], timeout=60)
+        passos.append('contenidor esborrat' if rc == 0 else f'docker rm: {out.strip()[-200:]}')
+        return {'ok': rc == 0, 'passos': passos}
+    xu = _stream_xarxa_upf()
+    host = _stream_ip_host()
+    os.makedirs(s['dir'], mode=0o700, exist_ok=True)
+    yml = os.path.join(s['dir'], 'mediamtx.yml')
+    with open(yml, 'w') as h:
+        h.write(_stream_yaml(_stream_api_pass(s), [host]))
+    os.chmod(yml, 0o644)          # el procés de MediaMTX l'ha de poder llegir
+    rc, _ = run([CFG['docker_bin'], 'image', 'inspect', '--format', '{{.Id}}', s['imatge']], timeout=15)
+    if rc != 0:
+        rc, out = run([CFG['docker_bin'], 'pull', s['imatge']], timeout=600)
+        if rc != 0:
+            raise RuntimeError(f'no s\'ha pogut baixar {s["imatge"]}: {out.strip()[-300:]}')
+        passos.append(f'imatge {s["imatge"]} baixada')
+    run([CFG['docker_bin'], 'rm', '-f', s['contenidor']], timeout=60)
+    args = [CFG['docker_bin'], 'run', '-d', '--name', s['contenidor'], '--restart', 'unless-stopped',
+            '--label', 'panel5g=streaming', '-v', f'{yml}:/mediamtx.yml:ro']
+    if xu:
+        ip = _stream_ip(xu, s['sufix'])
+        args += ['--network', xu['xarxa'], '--ip', ip]
+        passos.append(f'a la xarxa del UPF ({xu["xarxa"]}) amb la IP {ip}')
+    else:
+        passos.append('aquest PC no té el UPF en marxa: només s\'hi arriba per la IP del PC')
+    if s['ports_host'] or not xu:
+        for p, proto in STREAM_PORTS:
+            args += ['-p', f'{p}:{p}/{proto}']
+        passos.append(f'ports publicats a la IP del PC ({host or "?"})')
+    rc, out = run(args + [s['imatge']], timeout=120)
+    if rc != 0:
+        raise RuntimeError(f'docker run ha fallat: {out.strip()[-300:]}')
+    passos.append('MediaMTX en marxa')
+    return {'ok': True, 'passos': passos}
+
+
+def streaming_whep(cami, sdp):
+    """Negociació WebRTC (WHEP) del visor del panell: només l'SDP passa per aquí; el vídeo va
+    directe del navegador al PC (UDP 8189)."""
+    s = stream_cfg()
+    if not s['permes']:
+        raise LookupError
+    if not isinstance(cami, str) or not STREAM_PATH_RE.match(cami):
+        raise ValueError('nom de càmera invàlid')
+    if not isinstance(sdp, str) or not sdp.startswith('v=0') or len(sdp) > 30000:
+        raise ValueError('SDP invàlid')
+    c = _stream_contenidor(s)
+    ip = next(iter((c.get('xarxes') or {}).values()), None)
+    if c['estat'] != 'running' or not ip:
+        raise ValueError('el streaming no és en marxa')
+    try:
+        _, b = _stream_api(s, ip, f'/{cami}/whep', 'POST', sdp.encode(), 'application/sdp', timeout=10)
+    except OSError as e:
+        codi = getattr(e, 'code', None)
+        raise ValueError('aquesta càmera no emet ara' if codi == 404 else f'WHEP: {type(e).__name__} {codi or ""}')
+    return {'sdp': b.decode('utf-8', 'replace')}
+
+
 # ---------------------------------------------------------------- docker
 def run(args, timeout=30):
     p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -3246,6 +3543,7 @@ class Handler(BaseHTTPRequestHandler):
                                                 if CFG.get('core') else None),
                                      'rep_radios': ENLLAC is not None,
                                      'upf_gestionat': upf_gestionat(),
+                                     'streaming': bool(stream_cfg()['permes']),
                                      'upf': ({'actiu': upf_json().get('actiu'), **_upf_cfg()}
                                              if CFG.get('role') == 'upf' else None)})
             elif url.path == '/env':
@@ -3311,6 +3609,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(404, {'error': 'aquest equip no és un UPF'})
                 else:
                     self.send_json(200, upf_metriques(_upf_cfg()['upf_ip']))
+            elif url.path == '/streaming':
+                try:
+                    self.send_json(200, streaming_estat())
+                except LookupError:
+                    self.send_json(404, {'error': 'streaming no permès en aquest equip'})
             elif url.path == '/radio_ues':
                 try:
                     self.send_json(200, radio_ues())
@@ -3359,6 +3662,18 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(404, {'error': str(e)})
                 else:
                     self.send_json(200, {'ok': True, **r})
+                return
+            if path in ('/streaming', '/streaming/whep'):
+                try:
+                    if path == '/streaming/whep':
+                        self.send_json(200, streaming_whep(data.get('cami'), data.get('sdp')))
+                    else:
+                        with STREAM_LOCK:
+                            r = streaming_aplica(data.get('accio'))
+                        audit(cn, user, f'streaming-{data.get("accio")}', r, ok=r['ok'])
+                        self.send_json(200, r)
+                except LookupError:
+                    self.send_json(404, {'error': 'streaming no permès en aquest equip'})
                 return
             with LOCK:
                 if path == '/upf_configura':
