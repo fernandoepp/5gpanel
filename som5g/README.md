@@ -9,8 +9,10 @@ contenedor `streaming5g` junto al UPF).
 2. Deja que sincronice Gradle (usa el *wrapper*: Gradle 9.7.1, plugin Android 9.3.2, JDK 17 o superior).
 3. Conecta el móvil con *depuración USB* y pulsa ▶.
 
-Sin Android Studio: cada cambio en `som5g/` compila el APK en GitHub
-(*Actions → SOM5G (Android) → artefacto `som5g-debug-apk`*).
+Sin Android Studio: cada cambio de `som5g/` en `main` compila el APK y lo publica en un enlace fijo.
+Ábrelo desde el navegador del móvil (no hace falta cuenta de GitHub):
+**https://github.com/fernandoepp/5gpanel/releases/download/som5g-latest/som5g.apk**
+Android pedirá permitir *instalar apps de origen desconocido* para el navegador; es un APK de depuración.
 
 Requisitos: Android 8.0 o superior. Librería de emisión: [RootEncoder](https://github.com/pedroSG94/RootEncoder) 2.8.2 (JitPack).
 
