@@ -1,6 +1,7 @@
 package com.som5g.viewer
 
 import android.os.Bundle
+import android.view.View
 import android.os.Handler
 import android.os.Looper
 import android.widget.TextView
@@ -16,6 +17,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.PlayerView
 import com.som5g.R
+import com.som5g.padForSystemBars
 import java.util.Locale
 
 /**
@@ -36,6 +38,7 @@ class PlayerActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_player)
+    findViewById<View>(R.id.overlay_root).padForSystemBars()
     val host = intent.getStringExtra(EXTRA_HOST) ?: run { finish(); return }
     path = intent.getStringExtra(EXTRA_PATH) ?: run { finish(); return }
     url = "rtsp://${if (host.contains(':')) "[$host]" else host}:8554/$path"

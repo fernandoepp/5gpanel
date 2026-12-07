@@ -30,6 +30,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.pedro.common.Throughput
 import com.som5g.R
+import com.som5g.padForSystemBars
 import java.net.InetSocketAddress
 import java.net.Socket
 import kotlin.concurrent.thread
@@ -83,6 +84,7 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_streaming)
+    findViewById<View>(R.id.overlay_root).padForSystemBars()
     bindViews()
     if (hasPermissions()) bindStream()
     else ActivityCompat.requestPermissions(this, permissionsToAsk(), REQ_PERMISSIONS)

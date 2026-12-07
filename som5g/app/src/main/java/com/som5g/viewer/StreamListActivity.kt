@@ -15,6 +15,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.som5g.R
+import com.som5g.padForSystemBars
 import com.som5g.streaming.Format
 import com.som5g.streaming.StreamConfig
 import com.som5g.streaming.StreamConfigStore
@@ -43,6 +44,7 @@ class StreamListActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_stream_list)
+    findViewById<View>(R.id.root).padForSystemBars()
     title = getString(R.string.tool_viewer)
     etServer = findViewById(R.id.et_list_server)
     txtStatus = findViewById(R.id.txt_list_status)
