@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="som5g_primary">#0B5FA5</color>
+  <color name="som5g_primary_dark">#08467A</color>
+  <color name="som5g_accent">#00B39F</color>
+  <color name="overlay_bg">#99000000</color>
+  <color name="state_live">#E53935</color>
+  <color name="state_idle">#9E9E9E</color>
+  <color name="state_connecting">#FFB300</color>
+  <color name="white">#FFFFFF</color>
+  <color name="launcher_bg">#0B5FA5</color>
+</resources>

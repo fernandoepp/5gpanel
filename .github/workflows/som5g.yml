@@ -1,0 +1,47 @@
+# Compila l'app Android SOM5G (carpeta som5g/) i deixa l'APK de prova com a artefacte.
+name: SOM5G (Android)
+
+on:
+  push:
+    paths:
+      - "som5g/**"
+      - ".github/workflows/som5g.yml"
+  pull_request:
+    paths:
+      - "som5g/**"
+      - ".github/workflows/som5g.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: som5g
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Proves i APK de depuració
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: som5g-debug-apk
+          path: som5g/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: som5g-test-reports
+          path: som5g/app/build/reports/
