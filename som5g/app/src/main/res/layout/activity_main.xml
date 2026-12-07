@@ -9,35 +9,79 @@
     android:orientation="vertical"
     android:padding="20dp">
 
-    <TextView
-      android:layout_width="wrap_content"
-      android:layout_height="wrap_content"
-      android:text="@string/app_name"
-      android:textSize="32sp"
-      android:textStyle="bold"
-      android:textColor="@color/som5g_primary" />
-
-    <TextView
-      android:layout_width="wrap_content"
-      android:layout_height="wrap_content"
-      android:layout_marginBottom="24dp"
-      android:text="@string/main_subtitle" />
-
-    <Button
-      android:id="@+id/btn_tool_streaming"
+    <LinearLayout
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:gravity="start|center_vertical"
-      android:padding="16dp"
-      android:text="@string/tool_streaming" />
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+
+      <ImageView
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:background="@color/launcher_bg"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_launcher_foreground" />
+
+      <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="14dp"
+        android:orientation="vertical">
+
+        <TextView
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:text="@string/app_name"
+          android:textColor="@color/som5g_primary"
+          android:textSize="28sp"
+          android:textStyle="bold" />
+
+        <TextView
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:text="@string/main_subtitle" />
+      </LinearLayout>
+    </LinearLayout>
 
     <TextView
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
-      android:layout_marginStart="4dp"
-      android:layout_marginBottom="16dp"
+      android:layout_marginTop="24dp"
+      android:layout_marginBottom="8dp"
+      android:text="@string/main_section_video"
+      android:textAllCaps="true"
       android:textSize="12sp"
-      android:text="@string/tool_streaming_desc" />
+      android:textStyle="bold"
+      android:alpha="0.7" />
+
+    <!-- Emetre -->
+    <LinearLayout
+      android:id="@+id/card_streaming"
+      style="@style/MenuCard">
+      <TextView style="@style/MenuCardIcon" android:text="📹" />
+      <LinearLayout style="@style/MenuCardTexts">
+        <TextView style="@style/MenuCardTitle" android:text="@string/tool_streaming" />
+        <TextView style="@style/MenuCardDesc" android:text="@string/tool_streaming_desc" />
+        <TextView
+          android:id="@+id/txt_streaming_live"
+          style="@style/MenuCardDesc"
+          android:text="@string/state_live"
+          android:textColor="@color/state_live"
+          android:textStyle="bold"
+          android:visibility="gone" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <!-- Veure càmeres -->
+    <LinearLayout
+      android:id="@+id/card_viewer"
+      style="@style/MenuCard">
+      <TextView style="@style/MenuCardIcon" android:text="📺" />
+      <LinearLayout style="@style/MenuCardTexts">
+        <TextView style="@style/MenuCardTitle" android:text="@string/tool_viewer" />
+        <TextView style="@style/MenuCardDesc" android:text="@string/tool_viewer_desc" />
+      </LinearLayout>
+    </LinearLayout>
 
     <TextView
       android:layout_width="wrap_content"

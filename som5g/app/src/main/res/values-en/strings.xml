@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="main_subtitle">Tools for the lab 5G network</string>
-  <string name="tool_streaming">📹  Live video (streaming)</string>
-  <string name="tool_streaming_desc">Sends the camera to the core video server over SRT or RTSP.</string>
+  <string name="tool_streaming">Stream video</string>
+  <string name="tool_streaming_desc">Sends the camera to the core video server. Keeps streaming in the background.</string>
   <string name="main_more_tools">Coming soon: more 5G tools.</string>
   <string name="version_fmt">Version %1$s</string>
   <string name="switch_camera">Switch camera</string>
@@ -67,4 +67,26 @@
   <string name="cfg_profile">H.264 profile (High = more quality per bit)</string>
   <string name="cfg_adaptive">Adaptive bitrate: lower it when the network can\'t keep up</string>
   <string name="adapted_fmt">%1$s (adapted, max %2$s)</string>
+  <string name="main_section_video">Video</string>
+  <string name="tool_viewer">Watch cameras</string>
+  <string name="tool_viewer_desc">Lists the cameras streaming to the core and plays them, like the panel.</string>
+  <string name="cfg_orientation">Orientation of the sent video</string>
+  <string name="orient_landscape">Landscape</string>
+  <string name="orient_portrait">Portrait</string>
+  <string name="notif_channel">Video streaming</string>
+  <string name="notif_live_fmt">Live: %1$s</string>
+  <string name="notif_text_fmt">%1$d/%2$d fps · %3$s · %4$s</string>
+  <string name="viewer_refresh">Refresh</string>
+  <string name="viewer_empty">No camera is streaming.</string>
+  <string name="viewer_count_fmt">Cameras streaming: %1$d (refreshes every 3 s)</string>
+  <string name="viewer_error_fmt">Cannot read the list (%1$s): %2$s. The streaming kit with metrics (port 9998) is needed. You can watch a camera by typing its name below.</string>
+  <string name="viewer_ready">● LIVE</string>
+  <string name="viewer_waiting">waiting</string>
+  <string name="viewer_detail_fmt">%1$s · %2$d watching</string>
+  <string name="viewer_manual">Watch by name</string>
+  <string name="viewer_manual_hint">path name (e.g. cam1)</string>
+  <string name="viewer_watch">Watch</string>
+  <string name="player_buffering">Buffering…</string>
+  <string name="player_ended">The camera stopped</string>
+  <string name="player_error_fmt">Error (%1$s), retrying…</string>
 </resources>

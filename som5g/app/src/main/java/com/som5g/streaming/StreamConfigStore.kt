@@ -1,6 +1,7 @@
 package com.som5g.streaming
 
 import android.content.Context
+import android.os.Build
 
 /** Desa i recupera l'última configuració d'emissió (SharedPreferences). */
 class StreamConfigStore(context: Context) {
@@ -8,13 +9,18 @@ class StreamConfigStore(context: Context) {
   private val prefs = context.getSharedPreferences("streaming", Context.MODE_PRIVATE)
 
   fun load(): StreamConfig {
-    val d = StreamConfig()
+    val d = StreamConfig(path = StreamConfig.defaultPathFor(Build.MODEL ?: ""))
+    if (!prefs.contains("version")) {
+      save(d)
+      return d
+    }
     if (prefs.getInt("version", 1) < VERSION) {
       // v0.1 tenia SRT amb 200 ms i imatge clau cada 1 s: es passa als valors nous i es manté
-      // només el servidor i el camí.
+      // només el servidor i el camí (si era "cam1", el de Larix, es canvia pel propi del mòbil).
+      val oldPath = prefs.getString("path", d.path) ?: d.path
       val migrated = d.copy(
         server = prefs.getString("server", d.server) ?: d.server,
-        path = prefs.getString("path", d.path) ?: d.path,
+        path = if (oldPath == "cam1") d.path else oldPath,
       ).let { if (it.validate().isEmpty()) it else d }
       save(migrated)
       return migrated
@@ -25,6 +31,7 @@ class StreamConfigStore(context: Context) {
       port = prefs.getInt("port", d.port),
       path = prefs.getString("path", d.path) ?: d.path,
       resolution = enumOr(prefs.getString("resolution", null), d.resolution),
+      orientation = enumOr(prefs.getString("orientation", null), d.orientation),
       fps = prefs.getInt("fps", d.fps),
       videoKbps = prefs.getInt("videoKbps", d.videoKbps),
       keyframeSec = prefs.getInt("keyframeSec", d.keyframeSec),
@@ -44,6 +51,7 @@ class StreamConfigStore(context: Context) {
       .putInt("port", c.port)
       .putString("path", c.path)
       .putString("resolution", c.resolution.name)
+      .putString("orientation", c.orientation.name)
       .putInt("fps", c.fps)
       .putInt("videoKbps", c.videoKbps)
       .putInt("keyframeSec", c.keyframeSec)
@@ -56,7 +64,7 @@ class StreamConfigStore(context: Context) {
   }
 
   private companion object {
-    const val VERSION = 2
+    const val VERSION = 3
   }
 
   private inline fun <reified T : Enum<T>> enumOr(name: String?, def: T): T =

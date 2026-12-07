@@ -2,8 +2,8 @@
 <resources>
   <string name="app_name" translatable="false">SOM5G</string>
   <string name="main_subtitle">Herramientas para la red 5G del laboratorio</string>
-  <string name="tool_streaming">📹  Vídeo en directo (streaming)</string>
-  <string name="tool_streaming_desc">Envía la cámara al servidor de vídeo del core por SRT o RTSP.</string>
+  <string name="tool_streaming">Emitir vídeo</string>
+  <string name="tool_streaming_desc">Envía la cámara al servidor de vídeo del core. Sigue emitiendo en segundo plano.</string>
   <string name="main_more_tools">Próximamente: más herramientas 5G.</string>
   <string name="version_fmt">Versión %1$s</string>
   <string name="switch_camera">Cambiar de cámara</string>
@@ -72,4 +72,26 @@
   <string name="cfg_profile">Perfil H.264 (High = más calidad por bit)</string>
   <string name="cfg_adaptive">Tasa adaptativa: bajar sola si la red no da abasto</string>
   <string name="adapted_fmt">%1$s (adaptada, máx. %2$s)</string>
+  <string name="main_section_video">Vídeo</string>
+  <string name="tool_viewer">Ver cámaras</string>
+  <string name="tool_viewer_desc">Lista las cámaras que emiten al core y míralas, como en el panel.</string>
+  <string name="cfg_orientation">Orientación del vídeo enviado</string>
+  <string name="orient_landscape">Horizontal</string>
+  <string name="orient_portrait">Vertical</string>
+  <string name="notif_channel">Emisión de vídeo</string>
+  <string name="notif_live_fmt">En directo: %1$s</string>
+  <string name="notif_text_fmt">%1$d/%2$d fps · %3$s · %4$s</string>
+  <string name="viewer_refresh">Actualizar</string>
+  <string name="viewer_empty">No hay ninguna cámara emitiendo.</string>
+  <string name="viewer_count_fmt">Cámaras emitiendo: %1$d (se actualiza cada 3 s)</string>
+  <string name="viewer_error_fmt">No se puede leer la lista (%1$s): %2$s. Hace falta el kit de streaming con métricas (puerto 9998). Puedes ver una cámara escribiendo su nombre abajo.</string>
+  <string name="viewer_ready">● EMITIENDO</string>
+  <string name="viewer_waiting">esperando</string>
+  <string name="viewer_detail_fmt">%1$s · %2$d viendo</string>
+  <string name="viewer_manual">Ver por nombre</string>
+  <string name="viewer_manual_hint">nombre del camino (p. ej. cam1)</string>
+  <string name="viewer_watch">Ver</string>
+  <string name="player_buffering">Cargando…</string>
+  <string name="player_ended">La cámara ha dejado de emitir</string>
+  <string name="player_error_fmt">Error (%1$s), reintentando…</string>
 </resources>

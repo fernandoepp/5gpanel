@@ -63,6 +63,9 @@
     <TextView style="@style/CfgLabel" android:text="@string/cfg_resolution" />
     <Spinner android:id="@+id/sp_cfg_resolution" style="@style/CfgField" />
 
+    <TextView style="@style/CfgLabel" android:text="@string/cfg_orientation" />
+    <Spinner android:id="@+id/sp_orientation" style="@style/CfgField" />
+
     <LinearLayout
       android:layout_width="match_parent"
       android:layout_height="wrap_content"

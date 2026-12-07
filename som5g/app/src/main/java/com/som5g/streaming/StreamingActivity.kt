@@ -1,8 +1,14 @@
 package com.som5g.streaming
 
 import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
@@ -22,33 +28,23 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.pedro.common.ConnectChecker
-import com.pedro.common.StreamingStatsReport
 import com.pedro.common.Throughput
-import com.pedro.common.VideoCodec
-import com.pedro.encoder.input.sources.video.Camera2Source
-import com.pedro.library.generic.GenericStream
-import com.pedro.library.util.QueueAwareBitrateAdapter
-import com.pedro.rtsp.rtsp.Protocol as RtspProtocol
 import com.som5g.R
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Envia la càmera del mòbil al servidor de vídeo del core (MediaMTX) per SRT o RTSP.
+ * Pantalla d'emissió: previsualització, dades en directe i controls. L'emissió la fa
+ * [StreamService], així continua encara que es tanqui aquesta pantalla o s'apagui el mòbil.
  *
- * A la pantalla es veu el que s'envia de veritat: imatges per segon codificades i enviades (no les
- * de la càmera), resolució, còdec i taxa real/objectiu. Els fps, la resolució i la taxa es poden
- * canviar en directe: la taxa sense tallar l'emissió; fps i resolució reiniciant el codificador
- * (tall d'1-2 s, MediaMTX manté el mateix camí).
+ * A la pantalla es veu el que s'envia de veritat: imatges per segon que surten del codificador,
+ * resolució, còdec i taxa real/objectiu. La pantalla pot girar lliurement; l'orientació del vídeo
+ * enviat es tria als paràmetres.
  */
-class StreamingActivity : AppCompatActivity(), ConnectChecker {
+class StreamingActivity : AppCompatActivity(), StreamService.Listener {
 
-  private lateinit var store: StreamConfigStore
-  private lateinit var cfg: StreamConfig
-  private lateinit var stream: GenericStream
+  private var svc: StreamService? = null
 
   private lateinit var preview: SurfaceView
   private lateinit var txtState: TextView
@@ -63,68 +59,69 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
   private lateinit var spResolution: Spinner
   private lateinit var sbBitrate: SeekBar
 
-  private enum class State { IDLE, CONNECTING, LIVE, RETRYING, RESTARTING }
-
-  private var state = State.IDLE
-  private var sentFps = 0
-  private var realBps = 0L
-  private var lastReport: StreamingStatsReport? = null
   private var surfaceReady = false
-  /** Perfil H.264 que ha acceptat el codificador (pot ser més baix que el demanat). */
-  private var activeProfile: StreamConfig.Profile? = null
-  /** Taxa que ha posat la taxa adaptativa (kbit/s); null si no ha tocat res. */
-  private var adaptedKbps: Int? = null
-  private var bitrateAdapter: QueueAwareBitrateAdapter? = null
   /** Evita que els spinners disparin canvis quan els omplim des del codi. */
   private var updatingControls = false
+
+  private val connection = object : ServiceConnection {
+    override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+      val s = (binder as StreamService.LocalBinder).service
+      svc = s
+      s.setListener(this@StreamingActivity)
+      if (surfaceReady) s.attachPreview(preview)
+      refreshControls()
+      refreshOverlay()
+    }
+
+    override fun onServiceDisconnected(name: ComponentName?) {
+      svc = null
+    }
+  }
 
   // ---------------------------------------------------------------- cicle de vida
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContentView(R.layout.activity_streaming)
-    store = StreamConfigStore(this)
-    cfg = store.load()
     bindViews()
-
-    if (hasPermissions()) initStream()
-    else ActivityCompat.requestPermissions(this, PERMISSIONS, REQ_PERMISSIONS)
+    if (hasPermissions()) bindStream()
+    else ActivityCompat.requestPermissions(this, permissionsToAsk(), REQ_PERMISSIONS)
   }
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     if (requestCode != REQ_PERMISSIONS) return
-    if (hasPermissions()) {
-      initStream()
-      if (surfaceReady) startPreviewSafe()
-    } else {
+    if (hasPermissions()) bindStream()
+    else {
       toast(getString(R.string.toast_permissions))
       finish()
     }
   }
 
   override fun onDestroy() {
-    super.onDestroy()
-    if (::stream.isInitialized) {
-      if (stream.isStreaming) stream.stopStream()
-      stream.release()
+    svc?.let {
+      it.setListener(null)
+      it.detachPreview()
+      unbindService(connection)
     }
+    svc = null
+    super.onDestroy()
   }
 
-  private fun hasPermissions() = PERMISSIONS.all {
+  private fun bindStream() {
+    bindService(Intent(this, StreamService::class.java), connection, Context.BIND_AUTO_CREATE)
+  }
+
+  /** Càmera i micròfon són obligatoris; les notificacions (Android 13+) només es demanen. */
+  private fun hasPermissions() = REQUIRED.all {
     ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
   }
 
-  private fun initStream() {
-    if (::stream.isInitialized) return
-    stream = GenericStream(this, this)
-    stream.getStreamClient().setReTries(RETRIES)
-    stream.setFpsListener { fps -> runOnUiThread { sentFps = fps; refreshOverlay() } }
-    if (!prepare(cfg)) {
-      cfg = StreamConfig()
-      store.save(cfg)
-      prepare(cfg)
-    }
+  private fun permissionsToAsk(): Array<String> =
+    if (Build.VERSION.SDK_INT >= 33) REQUIRED + Manifest.permission.POST_NOTIFICATIONS else REQUIRED
+
+  override fun onStreamEvent(message: String?) {
+    if (message != null) toast(message)
     refreshControls()
     refreshOverlay()
   }
@@ -148,49 +145,61 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     preview.holder.addCallback(object : SurfaceHolder.Callback {
       override fun surfaceCreated(holder: SurfaceHolder) {
         surfaceReady = true
-        startPreviewSafe()
+        svc?.attachPreview(preview)
       }
 
       override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (::stream.isInitialized) stream.getGlInterface().setPreviewResolution(width, height)
+        svc?.setPreviewSize(width, height)
       }
 
       override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceReady = false
-        if (::stream.isInitialized && stream.isOnPreview) stream.stopPreview()
+        svc?.detachPreview()
       }
     })
 
-    btnLive.setOnClickListener { if (::stream.isInitialized) toggleLive() }
-    findViewById<Button>(R.id.btn_switch).setOnClickListener {
-      if (::stream.isInitialized) (stream.videoSource as? Camera2Source)?.switchCamera()
+    btnLive.setOnClickListener {
+      val s = svc ?: return@setOnClickListener
+      if (s.isStreaming) s.stopLive() else s.startLive()
     }
+    findViewById<Button>(R.id.btn_switch).setOnClickListener { svc?.switchCamera() }
     findViewById<Button>(R.id.btn_settings).setOnClickListener { showConfigDialog() }
 
     spFps.adapter = overlayAdapter(StreamConfig.FPS_CHOICES.map { it.toString() })
     spResolution.adapter = overlayAdapter(StreamConfig.Resolution.entries.map { it.label })
     spFps.onItemSelectedListener = onSelected { pos ->
+      val c = svc?.cfg ?: return@onSelected
       val fps = StreamConfig.FPS_CHOICES[pos]
-      if (fps != cfg.fps) applyConfig(cfg.copy(fps = fps))
+      if (fps != c.fps) apply(c.copy(fps = fps))
     }
     spResolution.onItemSelectedListener = onSelected { pos ->
+      val c = svc?.cfg ?: return@onSelected
       val r = StreamConfig.Resolution.entries[pos]
-      if (r != cfg.resolution) applyConfig(cfg.copy(resolution = r))
+      if (r != c.resolution) apply(c.copy(resolution = r))
     }
 
     sbBitrate.max = BITRATE_STEPS.lastIndex
     sbBitrate.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
       override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
-        if (fromUser) txtBitrateTarget.text = fmtKbps(BITRATE_STEPS[progress])
+        if (fromUser) txtBitrateTarget.text = Format.kbps(BITRATE_STEPS[progress])
       }
 
       override fun onStartTrackingTouch(sb: SeekBar) {}
 
       override fun onStopTrackingTouch(sb: SeekBar) {
+        val c = svc?.cfg ?: return
         val kbps = BITRATE_STEPS[sb.progress]
-        if (kbps != cfg.videoKbps) applyConfig(cfg.copy(videoKbps = kbps))
+        if (kbps != c.videoKbps) {
+          apply(c.copy(videoKbps = kbps))
+          if (svc?.isStreaming == true) toast(getString(R.string.toast_bitrate_applied_fmt, Format.kbps(kbps)))
+        }
       }
     })
+  }
+
+  private fun apply(next: StreamConfig) {
+    val s = svc ?: return
+    if (s.applyConfig(next) && surfaceReady) s.attachPreview(preview)
   }
 
   private fun overlayAdapter(items: List<String>) =
@@ -206,41 +215,45 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     override fun onNothingSelected(parent: AdapterView<*>?) {}
   }
 
-  /** Posa els controls ràpids d'acord amb `cfg`. */
+  /** Posa els controls ràpids d'acord amb la configuració del servei. */
   private fun refreshControls() {
+    val cfg = svc?.cfg ?: return
     updatingControls = true
     val fpsIdx = StreamConfig.FPS_CHOICES.indexOf(cfg.fps)
     if (fpsIdx >= 0) spFps.setSelection(fpsIdx, false)
     spResolution.setSelection(cfg.resolution.ordinal, false)
     sbBitrate.progress = nearestStep(cfg.videoKbps)
-    txtBitrateTarget.text = fmtKbps(cfg.videoKbps)
+    txtBitrateTarget.text = Format.kbps(cfg.videoKbps)
     updatingControls = false
   }
 
   private fun refreshOverlay() {
-    val (stateText, color) = when (state) {
-      State.IDLE -> R.string.state_idle to R.color.state_idle
-      State.CONNECTING -> R.string.state_connecting to R.color.state_connecting
-      State.LIVE -> R.string.state_live to R.color.state_live
-      State.RETRYING -> R.string.state_retrying to R.color.state_connecting
-      State.RESTARTING -> R.string.state_restarting to R.color.state_connecting
+    val s = svc ?: return
+    val cfg = s.cfg
+    val (stateText, color) = when (s.state) {
+      StreamService.State.IDLE -> R.string.state_idle to R.color.state_idle
+      StreamService.State.CONNECTING -> R.string.state_connecting to R.color.state_connecting
+      StreamService.State.LIVE -> R.string.state_live to R.color.state_live
+      StreamService.State.RETRYING -> R.string.state_retrying to R.color.state_connecting
+      StreamService.State.RESTARTING -> R.string.state_restarting to R.color.state_connecting
     }
     txtState.setText(stateText)
     txtState.setTextColor(ContextCompat.getColor(this, color))
 
-    val live = state == State.LIVE
-    txtFps.text = if (live) getString(R.string.fps_fmt, sentFps, cfg.fps)
+    val live = s.state == StreamService.State.LIVE
+    txtFps.text = if (live) getString(R.string.fps_fmt, s.sentFps, cfg.fps)
     else getString(R.string.fps_idle_fmt, cfg.fps)
     val codecText = if (cfg.codec == StreamConfig.Codec.H264)
-      "H264 ${(activeProfile ?: cfg.profile).name.lowercase().replaceFirstChar { it.uppercase() }}" else cfg.codec.name
-    txtQuality.text = getString(R.string.quality_fmt, cfg.resolution.toString(), codecText, cfg.keyframeSec)
-    val target = adaptedKbps?.takeIf { cfg.adaptiveBitrate && it < cfg.videoKbps }
-    val targetText = if (target != null) getString(R.string.adapted_fmt, fmtKbps(target), fmtKbps(cfg.videoKbps))
-    else fmtKbps(cfg.videoKbps)
-    txtBitrate.text = if (live) getString(R.string.bitrate_fmt, fmtBps(realBps), targetText)
+      "H264 ${(s.activeProfile ?: cfg.profile).name.lowercase().replaceFirstChar { it.uppercase() }}" else cfg.codec.name
+    val size = "${cfg.resolution.label} (${cfg.encodedWidth}×${cfg.encodedHeight})"
+    txtQuality.text = getString(R.string.quality_fmt, size, codecText, cfg.keyframeSec)
+    val target = s.adaptedKbps?.takeIf { cfg.adaptiveBitrate && it < cfg.videoKbps }
+    val targetText = if (target != null) getString(R.string.adapted_fmt, Format.kbps(target), Format.kbps(cfg.videoKbps))
+    else Format.kbps(cfg.videoKbps)
+    txtBitrate.text = if (live) getString(R.string.bitrate_fmt, Format.bps(s.realBps), targetText)
     else getString(R.string.bitrate_idle_fmt, targetText)
 
-    val r = lastReport
+    val r = s.lastReport
     txtNet.visibility = if (live && r != null) View.VISIBLE else View.GONE
     if (live && r != null) {
       val net = when (r.throughput) {
@@ -248,194 +261,13 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
         Throughput.INSUFFICIENT -> getString(R.string.net_low)
         else -> getString(R.string.net_unknown)
       }
-      val dropped = stream.getStreamClient().getDroppedVideoFrames()
+      val dropped = s.stream.getStreamClient().getDroppedVideoFrames()
       txtNet.text = getString(R.string.net_fmt, (r.queueBytesOut / 1024).toInt(), net, dropped)
     }
     txtUrl.text = cfg.url()
 
-    val streaming = ::stream.isInitialized && stream.isStreaming
-    btnLive.setText(if (streaming) R.string.stop_live else R.string.go_live)
-    btnLive.setBackgroundResource(if (streaming) R.drawable.btn_live else R.drawable.btn_idle)
-  }
-
-  // ---------------------------------------------------------------- emissió
-
-  /** Configura codificadors amb `c`. Cal que no hi hagi emissió ni previsualització. */
-  private fun prepare(c: StreamConfig): Boolean = try {
-    stream.setVideoCodec(if (c.codec == StreamConfig.Codec.H265) VideoCodec.H265 else VideoCodec.H264)
-    val videoOk = prepareVideoWithProfile(c)
-    val audioOk = stream.prepareAudio(AUDIO_SAMPLE_RATE, true, AUDIO_BITRATE)
-    stream.getStreamClient().setOnlyVideo(!c.audio)
-    resetAdapter(c)
-    videoOk && audioOk
-  } catch (e: IllegalArgumentException) {
-    false
-  } catch (e: IllegalStateException) {
-    false
-  }
-
-  /** Prova el perfil demanat i, si el codificador del mòbil no l'admet, els inferiors. */
-  private fun prepareVideoWithProfile(c: StreamConfig): Boolean {
-    fun tryProfile(profile: Int) = stream.prepareVideo(
-      c.resolution.width, c.resolution.height, c.videoKbps * 1000,
-      fps = c.fps, iFrameInterval = c.keyframeSec, rotation = 0, profile = profile,
-    )
-    activeProfile = null
-    if (c.codec == StreamConfig.Codec.H265) return tryProfile(-1)
-    for (p in StreamConfig.Profile.entries.filter { it.ordinal >= c.profile.ordinal }) {
-      if (tryProfile(p.avcValue)) { activeProfile = p; return true }
-    }
-    return tryProfile(-1)
-  }
-
-  private fun resetAdapter(c: StreamConfig) {
-    adaptedKbps = null
-    bitrateAdapter = if (!c.adaptiveBitrate) null else
-      QueueAwareBitrateAdapter(c.videoKbps * 1000, MIN_ADAPTIVE_KBPS * 1000) { bps ->
-        stream.setVideoBitrateOnFly(bps)
-        runOnUiThread { adaptedKbps = bps / 1000; refreshOverlay() }
-      }
-  }
-
-  private fun configureClient(c: StreamConfig) {
-    val client = stream.getStreamClient()
-    client.setProtocol(if (c.protocol == StreamConfig.Protocol.RTSP_UDP) RtspProtocol.UDP else RtspProtocol.TCP)
-    client.setOnlyVideo(!c.audio)
-  }
-
-  private fun startPreviewSafe() {
-    if (!::stream.isInitialized || !surfaceReady || stream.isOnPreview) return
-    stream.startPreview(preview)
-    stream.getGlInterface().setPreviewResolution(preview.width, preview.height)
-  }
-
-  private fun toggleLive() {
-    if (stream.isStreaming) {
-      stream.stopStream()
-      state = State.IDLE
-      lastReport = null
-      sentFps = 0
-      realBps = 0
-    } else {
-      configureClient(cfg)
-      state = State.CONNECTING
-      stream.startStream(cfg.url())
-    }
-    refreshOverlay()
-  }
-
-  /**
-   * Aplica una configuració nova. La taxa es canvia en calent; resolució/fps/còdec/àudio reinicien
-   * el codificador; servidor/protocol/camí reconnecten.
-   */
-  private fun applyConfig(next: StreamConfig) {
-    if (!::stream.isInitialized) {
-      cfg = next; store.save(cfg); refreshControls(); refreshOverlay(); return
-    }
-    val prev = cfg
-    val wasStreaming = stream.isStreaming
-    val restart = prev.needsRestart(next)
-    val reconnect = prev.needsReconnect(next)
-
-    if (!restart && !reconnect) {
-      if (next.videoKbps != prev.videoKbps || next.adaptiveBitrate != prev.adaptiveBitrate) {
-        stream.setVideoBitrateOnFly(next.videoKbps * 1000)
-        resetAdapter(next)
-        if (wasStreaming && next.videoKbps != prev.videoKbps)
-          toast(getString(R.string.toast_bitrate_applied_fmt, fmtKbps(next.videoKbps)))
-      }
-      cfg = next
-    } else {
-      if (wasStreaming) {
-        state = State.RESTARTING
-        refreshOverlay()
-        stream.stopStream()
-      }
-      if (restart) {
-        val hadPreview = stream.isOnPreview
-        if (hadPreview) stream.stopPreview()
-        if (prepare(next)) {
-          cfg = next
-        } else {
-          toast(getString(R.string.toast_prepare_failed))
-          // Torna als valors anteriors (si fallen també, als de fàbrica)
-          cfg = if (prepare(prev)) prev else StreamConfig().also { prepare(it) }
-        }
-        if (hadPreview || surfaceReady) startPreviewSafe()
-      } else {
-        // Només reconnexió: mantenim la taxa nova també
-        if (next.videoKbps != prev.videoKbps) stream.setVideoBitrateOnFly(next.videoKbps * 1000)
-        resetAdapter(next)
-        cfg = next
-      }
-      if (wasStreaming) {
-        configureClient(cfg)
-        state = State.CONNECTING
-        lastReport = null
-        stream.startStream(cfg.url())
-      } else {
-        state = State.IDLE
-      }
-    }
-    store.save(cfg)
-    refreshControls()
-    refreshOverlay()
-  }
-
-  // ---------------------------------------------------------------- ConnectChecker
-
-  override fun onConnectionStarted(url: String) {
-    runOnUiThread { state = State.CONNECTING; bitrateAdapter?.reset(); refreshOverlay() }
-  }
-
-  override fun onConnectionSuccess() {
-    runOnUiThread {
-      state = State.LIVE
-      toast(getString(R.string.toast_connected))
-      refreshOverlay()
-    }
-  }
-
-  override fun onConnectionFailed(reason: String) {
-    runOnUiThread {
-      if (stream.getStreamClient().reTry(RETRY_DELAY_MS, reason, null)) {
-        state = State.RETRYING
-        toast(getString(R.string.toast_retry_fmt, reason))
-      } else {
-        stream.stopStream()
-        state = State.IDLE
-        toast(getString(R.string.toast_failed_fmt, reason))
-      }
-      refreshOverlay()
-    }
-  }
-
-  override fun onDisconnect() {
-    runOnUiThread {
-      // En un reinici (canvi de fps/resolució) ja s'ha tornat a connectar: no el marquem com aturat
-      if (!stream.isStreaming) state = State.IDLE
-      lastReport = null
-      refreshOverlay()
-    }
-  }
-
-  override fun onAuthError() {
-    runOnUiThread { onConnectionFailed("auth") }
-  }
-
-  override fun onAuthSuccess() {}
-
-  override fun onNewBitrate(bitrate: Long) {
-    runOnUiThread { realBps = bitrate; refreshOverlay() }
-  }
-
-  override fun onStreamingStats(report: StreamingStatsReport) {
-    runOnUiThread {
-      lastReport = report
-      bitrateAdapter?.onStreamingStats(report)
-      if (report.smoothedBitrate > 0) realBps = report.smoothedBitrate
-      refreshOverlay()
-    }
+    btnLive.setText(if (s.isStreaming) R.string.stop_live else R.string.go_live)
+    btnLive.setBackgroundResource(if (s.isStreaming) R.drawable.btn_live else R.drawable.btn_idle)
   }
 
   // ---------------------------------------------------------------- diàleg de paràmetres
@@ -448,6 +280,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     val etPath = v.findViewById<EditText>(R.id.et_path)
     val etPort = v.findViewById<EditText>(R.id.et_port)
     val spRes = v.findViewById<Spinner>(R.id.sp_cfg_resolution)
+    val spOrient = v.findViewById<Spinner>(R.id.sp_orientation)
     val etFps = v.findViewById<EditText>(R.id.et_fps)
     val etBitrate = v.findViewById<EditText>(R.id.et_bitrate)
     val etKey = v.findViewById<EditText>(R.id.et_keyframe)
@@ -465,6 +298,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     val protocols = StreamConfig.Protocol.entries
     spProtocol.adapter = simpleAdapter(protocols.map { getString(protocolLabel(it)) })
     spRes.adapter = simpleAdapter(StreamConfig.Resolution.entries.map { it.toString() })
+    spOrient.adapter = simpleAdapter(listOf(getString(R.string.orient_landscape), getString(R.string.orient_portrait)))
     spCodec.adapter = simpleAdapter(StreamConfig.Codec.entries.map { it.name })
     spProfile.adapter = simpleAdapter(StreamConfig.Profile.entries.map { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } })
 
@@ -474,6 +308,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
       etPath.setText(c.path)
       etPort.setText(if (c.port == 0) "" else c.port.toString())
       spRes.setSelection(c.resolution.ordinal)
+      spOrient.setSelection(c.orientation.ordinal)
       etFps.setText(c.fps.toString())
       etBitrate.setText(c.videoKbps.toString())
       etKey.setText(c.keyframeSec.toString())
@@ -490,6 +325,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
       port = etPort.text.toString().trim().toIntOrNull() ?: 0,
       path = etPath.text.toString().trim(),
       resolution = StreamConfig.Resolution.entries[spRes.selectedItemPosition.coerceAtLeast(0)],
+      orientation = StreamConfig.VideoOrientation.entries[spOrient.selectedItemPosition.coerceAtLeast(0)],
       fps = etFps.text.toString().trim().toIntOrNull() ?: -1,
       videoKbps = etBitrate.text.toString().trim().toIntOrNull() ?: -1,
       keyframeSec = etKey.text.toString().trim().toIntOrNull() ?: -1,
@@ -514,6 +350,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
       }
     }
 
+    val cfg = svc?.cfg ?: StreamConfig()
     fill(cfg)
     val watcher = object : TextWatcher {
       override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -527,6 +364,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     }
     spProtocol.onItemSelectedListener = selListener
     spRes.onItemSelectedListener = selListener
+    spOrient.onItemSelectedListener = selListener
     spCodec.onItemSelectedListener = selListener
     refreshPreview()
 
@@ -561,13 +399,13 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
         val problems = c.validate()
         if (problems.isEmpty()) {
           dialog.dismiss()
-          applyConfig(c)
+          apply(c)
         } else {
           toast(problems.joinToString("\n") { getString(problemText(it)) })
         }
       }
       dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-        fill(StreamConfig()); refreshPreview()
+        fill(StreamConfig(path = StreamConfig.defaultPathFor(Build.MODEL ?: ""))); refreshPreview()
       }
     }
     dialog.show()
@@ -604,23 +442,12 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
 
   private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
-  private fun fmtKbps(kbps: Int) =
-    if (kbps >= 1000) String.format(Locale.US, "%.1f Mbit/s", kbps / 1000f) else "$kbps kbit/s"
-
-  private fun fmtBps(bps: Long) = fmtKbps((bps / 1000).toInt())
-
   private fun nearestStep(kbps: Int) =
     BITRATE_STEPS.indices.minBy { kotlin.math.abs(BITRATE_STEPS[it] - kbps) }
 
   companion object {
-    private val PERMISSIONS = arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+    private val REQUIRED = arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
     private const val REQ_PERMISSIONS = 5
-    private const val RETRIES = 10
-    private const val RETRY_DELAY_MS = 3000L
-    private const val AUDIO_SAMPLE_RATE = 44100
-    private const val AUDIO_BITRATE = 96 * 1000
-    /** La taxa adaptativa no baixa d'aquí (kbit/s). */
-    private const val MIN_ADAPTIVE_KBPS = 300
     /** Passos de la barra de taxa (kbit/s). Al diàleg es pot posar qualsevol valor. */
     val BITRATE_STEPS = listOf(300, 500, 800, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000)
   }

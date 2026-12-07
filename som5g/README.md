@@ -1,8 +1,10 @@
 # SOM5G: app Android de herramientas 5G
 
-App en Kotlin para Android Studio (probada con **Android Studio Rabbit 2**, estable). Primera herramienta:
-**vídeo en directo** desde la cámara del móvil hasta el servidor de vídeo del core (MediaMTX,
-contenedor `streaming5g` junto al UPF).
+App en Kotlin para Android Studio (**Android Studio Rabbit 2**, estable). Menú principal con:
+- **Emitir vídeo**: cámara del móvil → servidor de vídeo del core (MediaMTX, contenedor `streaming5g`
+  junto al UPF). Sigue emitiendo en segundo plano (notificación con estado, fps, tasa y botón *Parar*).
+- **Ver cámaras**: lista de las cámaras que emiten al core (como la pestaña Streaming del panel) y
+  reproductor RTSP por TCP con poco retardo.
 
 ## Abrir y compilar
 1. Android Studio → *Open* → carpeta `som5g/` (no la raíz del repositorio).
@@ -56,12 +58,31 @@ El audio va en AAC: lo guarda MediaMTX, pero el visor WebRTC del panel no lo rep
   configurada. Evita que la cola de subida de la radio dispare el retardo (RTT de 700 ms en la primera prueba).
 - El codificador va en tasa constante (CBR) cuando el móvil lo admite (lo fija la librería).
 
+## Segundo plano y orientación
+- La emisión la hace un *servicio en primer plano* (cámara + micrófono): sigue con la pantalla apagada o con
+  otra app delante. Android 13+ pide permiso de notificaciones (si se niega, emite igual pero sin aviso visible).
+- La pantalla gira libremente. La orientación del vídeo **enviado** se elige en ⚙ (horizontal o vertical);
+  la imagen se mantiene derecha aunque se gire el móvil.
+
+## Nombre del camino
+Por defecto `som5g_<modelo>` (p. ej. `som5g_sm_a556b`). Si dos cámaras publican con el mismo nombre,
+MediaMTX expulsa a la primera y las dos entran en un bucle de reconexión («broken pipe»).
+
+## Ver cámaras
+La lista sale de `http://IP:9998/metrics` (métricas de MediaMTX, solo lectura, sin clave). Requiere el kit
+de streaming con `metrics: yes` y permiso `metrics` para todos (actualizado el 2026-12-07). Sin eso, se puede
+ver una cámara escribiendo su nombre. Reproducción: `rtsp://IP:8554/<camino>` por TCP (Media3/ExoPlayer).
+
 ## Estructura
 ```
 som5g/app/src/main/java/com/som5g/
-  MainActivity.kt                 menú de herramientas
+  MainActivity.kt                 menú principal
   streaming/StreamConfig.kt       parámetros, URL y validación (Kotlin puro, con pruebas)
   streaming/StreamConfigStore.kt  guarda la última configuración
-  streaming/StreamingActivity.kt  cámara, emisión, datos en pantalla y diálogo de parámetros
+  streaming/StreamService.kt      motor de emisión + notificación (segundo plano)
+  streaming/StreamingActivity.kt  previsualización, datos en pantalla y diálogo de parámetros
+  viewer/MetricsParser.kt         lista de cámaras a partir de las métricas (con pruebas)
+  viewer/StreamListActivity.kt    lista de cámaras
+  viewer/PlayerActivity.kt        reproductor
 ```
 Textos en castellano (por defecto), catalán (`values-ca`) e inglés (`values-en`).

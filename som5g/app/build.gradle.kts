@@ -10,8 +10,8 @@ android {
     applicationId = "com.som5g"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "0.2.0"
+    versionCode = 3
+    versionName = "0.3.0"
   }
 
   buildTypes {
@@ -34,5 +34,8 @@ kotlin {
 dependencies {
   implementation(libs.androidx.appcompat)
   implementation(libs.rootencoder.library)
+  implementation(libs.media3.exoplayer)
+  implementation(libs.media3.exoplayer.rtsp)
+  implementation(libs.media3.ui)
   testImplementation(libs.junit)
 }
