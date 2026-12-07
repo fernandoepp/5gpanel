@@ -28,6 +28,7 @@ import com.pedro.common.Throughput
 import com.pedro.common.VideoCodec
 import com.pedro.encoder.input.sources.video.Camera2Source
 import com.pedro.library.generic.GenericStream
+import com.pedro.library.util.QueueAwareBitrateAdapter
 import com.pedro.rtsp.rtsp.Protocol as RtspProtocol
 import com.som5g.R
 import java.net.InetSocketAddress
@@ -69,6 +70,11 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
   private var realBps = 0L
   private var lastReport: StreamingStatsReport? = null
   private var surfaceReady = false
+  /** Perfil H.264 que ha acceptat el codificador (pot ser més baix que el demanat). */
+  private var activeProfile: StreamConfig.Profile? = null
+  /** Taxa que ha posat la taxa adaptativa (kbit/s); null si no ha tocat res. */
+  private var adaptedKbps: Int? = null
+  private var bitrateAdapter: QueueAwareBitrateAdapter? = null
   /** Evita que els spinners disparin canvis quan els omplim des del codi. */
   private var updatingControls = false
 
@@ -225,9 +231,14 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     val live = state == State.LIVE
     txtFps.text = if (live) getString(R.string.fps_fmt, sentFps, cfg.fps)
     else getString(R.string.fps_idle_fmt, cfg.fps)
-    txtQuality.text = getString(R.string.quality_fmt, cfg.resolution.toString(), cfg.codec.name, cfg.keyframeSec)
-    txtBitrate.text = if (live) getString(R.string.bitrate_fmt, fmtBps(realBps), fmtKbps(cfg.videoKbps))
-    else getString(R.string.bitrate_idle_fmt, fmtKbps(cfg.videoKbps))
+    val codecText = if (cfg.codec == StreamConfig.Codec.H264)
+      "H264 ${(activeProfile ?: cfg.profile).name.lowercase().replaceFirstChar { it.uppercase() }}" else cfg.codec.name
+    txtQuality.text = getString(R.string.quality_fmt, cfg.resolution.toString(), codecText, cfg.keyframeSec)
+    val target = adaptedKbps?.takeIf { cfg.adaptiveBitrate && it < cfg.videoKbps }
+    val targetText = if (target != null) getString(R.string.adapted_fmt, fmtKbps(target), fmtKbps(cfg.videoKbps))
+    else fmtKbps(cfg.videoKbps)
+    txtBitrate.text = if (live) getString(R.string.bitrate_fmt, fmtBps(realBps), targetText)
+    else getString(R.string.bitrate_idle_fmt, targetText)
 
     val r = lastReport
     txtNet.visibility = if (live && r != null) View.VISIBLE else View.GONE
@@ -252,17 +263,38 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
   /** Configura codificadors amb `c`. Cal que no hi hagi emissió ni previsualització. */
   private fun prepare(c: StreamConfig): Boolean = try {
     stream.setVideoCodec(if (c.codec == StreamConfig.Codec.H265) VideoCodec.H265 else VideoCodec.H264)
-    val videoOk = stream.prepareVideo(
-      c.resolution.width, c.resolution.height, c.videoKbps * 1000,
-      fps = c.fps, iFrameInterval = c.keyframeSec, rotation = 0,
-    )
+    val videoOk = prepareVideoWithProfile(c)
     val audioOk = stream.prepareAudio(AUDIO_SAMPLE_RATE, true, AUDIO_BITRATE)
     stream.getStreamClient().setOnlyVideo(!c.audio)
+    resetAdapter(c)
     videoOk && audioOk
   } catch (e: IllegalArgumentException) {
     false
   } catch (e: IllegalStateException) {
     false
+  }
+
+  /** Prova el perfil demanat i, si el codificador del mòbil no l'admet, els inferiors. */
+  private fun prepareVideoWithProfile(c: StreamConfig): Boolean {
+    fun tryProfile(profile: Int) = stream.prepareVideo(
+      c.resolution.width, c.resolution.height, c.videoKbps * 1000,
+      fps = c.fps, iFrameInterval = c.keyframeSec, rotation = 0, profile = profile,
+    )
+    activeProfile = null
+    if (c.codec == StreamConfig.Codec.H265) return tryProfile(-1)
+    for (p in StreamConfig.Profile.entries.filter { it.ordinal >= c.profile.ordinal }) {
+      if (tryProfile(p.avcValue)) { activeProfile = p; return true }
+    }
+    return tryProfile(-1)
+  }
+
+  private fun resetAdapter(c: StreamConfig) {
+    adaptedKbps = null
+    bitrateAdapter = if (!c.adaptiveBitrate) null else
+      QueueAwareBitrateAdapter(c.videoKbps * 1000, MIN_ADAPTIVE_KBPS * 1000) { bps ->
+        stream.setVideoBitrateOnFly(bps)
+        runOnUiThread { adaptedKbps = bps / 1000; refreshOverlay() }
+      }
   }
 
   private fun configureClient(c: StreamConfig) {
@@ -306,9 +338,11 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     val reconnect = prev.needsReconnect(next)
 
     if (!restart && !reconnect) {
-      if (next.videoKbps != prev.videoKbps) {
+      if (next.videoKbps != prev.videoKbps || next.adaptiveBitrate != prev.adaptiveBitrate) {
         stream.setVideoBitrateOnFly(next.videoKbps * 1000)
-        if (wasStreaming) toast(getString(R.string.toast_bitrate_applied_fmt, fmtKbps(next.videoKbps)))
+        resetAdapter(next)
+        if (wasStreaming && next.videoKbps != prev.videoKbps)
+          toast(getString(R.string.toast_bitrate_applied_fmt, fmtKbps(next.videoKbps)))
       }
       cfg = next
     } else {
@@ -331,6 +365,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
       } else {
         // Només reconnexió: mantenim la taxa nova també
         if (next.videoKbps != prev.videoKbps) stream.setVideoBitrateOnFly(next.videoKbps * 1000)
+        resetAdapter(next)
         cfg = next
       }
       if (wasStreaming) {
@@ -350,7 +385,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
   // ---------------------------------------------------------------- ConnectChecker
 
   override fun onConnectionStarted(url: String) {
-    runOnUiThread { state = State.CONNECTING; refreshOverlay() }
+    runOnUiThread { state = State.CONNECTING; bitrateAdapter?.reset(); refreshOverlay() }
   }
 
   override fun onConnectionSuccess() {
@@ -397,6 +432,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
   override fun onStreamingStats(report: StreamingStatsReport) {
     runOnUiThread {
       lastReport = report
+      bitrateAdapter?.onStreamingStats(report)
       if (report.smoothedBitrate > 0) realBps = report.smoothedBitrate
       refreshOverlay()
     }
@@ -416,6 +452,8 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     val etBitrate = v.findViewById<EditText>(R.id.et_bitrate)
     val etKey = v.findViewById<EditText>(R.id.et_keyframe)
     val spCodec = v.findViewById<Spinner>(R.id.sp_codec)
+    val spProfile = v.findViewById<Spinner>(R.id.sp_profile)
+    val cbAdaptive = v.findViewById<CheckBox>(R.id.cb_adaptive)
     val rowSrt = v.findViewById<View>(R.id.row_srt_latency)
     val etSrt = v.findViewById<EditText>(R.id.et_srt_latency)
     val cbAudio = v.findViewById<CheckBox>(R.id.cb_audio)
@@ -428,6 +466,7 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     spProtocol.adapter = simpleAdapter(protocols.map { getString(protocolLabel(it)) })
     spRes.adapter = simpleAdapter(StreamConfig.Resolution.entries.map { it.toString() })
     spCodec.adapter = simpleAdapter(StreamConfig.Codec.entries.map { it.name })
+    spProfile.adapter = simpleAdapter(StreamConfig.Profile.entries.map { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } })
 
     fun fill(c: StreamConfig) {
       etServer.setText(c.server)
@@ -439,6 +478,8 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
       etBitrate.setText(c.videoKbps.toString())
       etKey.setText(c.keyframeSec.toString())
       spCodec.setSelection(c.codec.ordinal)
+      spProfile.setSelection(c.profile.ordinal)
+      cbAdaptive.isChecked = c.adaptiveBitrate
       etSrt.setText(c.srtLatencyMs.toString())
       cbAudio.isChecked = c.audio
     }
@@ -453,6 +494,8 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
       videoKbps = etBitrate.text.toString().trim().toIntOrNull() ?: -1,
       keyframeSec = etKey.text.toString().trim().toIntOrNull() ?: -1,
       codec = StreamConfig.Codec.entries[spCodec.selectedItemPosition.coerceAtLeast(0)],
+      profile = StreamConfig.Profile.entries[spProfile.selectedItemPosition.coerceAtLeast(0)],
+      adaptiveBitrate = cbAdaptive.isChecked,
       audio = cbAudio.isChecked,
       srtLatencyMs = etSrt.text.toString().trim().toIntOrNull() ?: -1,
     )
@@ -576,6 +619,8 @@ class StreamingActivity : AppCompatActivity(), ConnectChecker {
     private const val RETRY_DELAY_MS = 3000L
     private const val AUDIO_SAMPLE_RATE = 44100
     private const val AUDIO_BITRATE = 96 * 1000
+    /** La taxa adaptativa no baixa d'aquí (kbit/s). */
+    private const val MIN_ADAPTIVE_KBPS = 300
     /** Passos de la barra de taxa (kbit/s). Al diàleg es pot posar qualsevol valor. */
     val BITRATE_STEPS = listOf(300, 500, 800, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000)
   }

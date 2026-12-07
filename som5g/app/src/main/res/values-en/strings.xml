@@ -42,10 +42,10 @@
   <string name="cfg_apply">Apply</string>
   <string name="cfg_cancel">Cancel</string>
   <string name="cfg_reset">Defaults</string>
-  <string name="proto_srt">SRT (recommended)</string>
-  <string name="proto_rtsp_tcp">RTSP over TCP</string>
+  <string name="proto_srt">SRT</string>
+  <string name="proto_rtsp_tcp">RTSP over TCP (recommended, like Larix)</string>
   <string name="proto_rtsp_udp">RTSP over UDP</string>
-  <string name="help_srt">UDP with loss recovery. Goes through the UPF NAT. Latency is the margin to resend lost packets.</string>
+  <string name="help_srt">UDP with loss recovery. Latency must be 3-4× the radio RTT (with ~700 ms RTT, 2000-3000 ms); if lower, resends arrive too late and picture is lost.</string>
   <string name="help_rtsp_tcp">Video goes inside the TCP connection: passes the UPF NAT, but may freeze with radio losses.</string>
   <string name="help_rtsp_udp">Warning: behind the UPF NAT the server drops the session after 10 s. Use it only for comparison.</string>
   <string name="test_running">Checking…</string>
@@ -64,4 +64,7 @@
   <string name="toast_prepare_failed">This phone does not support that combination (resolution, fps or codec). Reverting.</string>
   <string name="toast_permissions">Camera and microphone permissions are required.</string>
   <string name="toast_bitrate_applied_fmt">Bitrate changed to %1$s without interruption</string>
+  <string name="cfg_profile">H.264 profile (High = more quality per bit)</string>
+  <string name="cfg_adaptive">Adaptive bitrate: lower it when the network can\'t keep up</string>
+  <string name="adapted_fmt">%1$s (adapted, max %2$s)</string>
 </resources>

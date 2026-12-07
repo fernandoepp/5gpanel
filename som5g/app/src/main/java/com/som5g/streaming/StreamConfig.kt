@@ -8,7 +8,8 @@ package com.som5g.streaming
  */
 data class StreamConfig(
   val server: String = DEFAULT_SERVER,
-  val protocol: Protocol = Protocol.SRT,
+  /** Per defecte com Larix: RTSP per TCP (va bé amb el NAT de l'UPF i amb RTT alts de la ràdio). */
+  val protocol: Protocol = Protocol.RTSP_TCP,
   /** 0 = port per defecte del protocol (SRT 8890, RTSP 8554). */
   val port: Int = 0,
   /** Nom del camí a MediaMTX (es veurà així a la pestanya Streaming del panell). */
@@ -17,12 +18,17 @@ data class StreamConfig(
   val fps: Int = 30,
   /** Taxa de vídeo objectiu, en kbit/s. */
   val videoKbps: Int = 2500,
-  /** Interval entre imatges clau (I-frames), en segons. */
-  val keyframeSec: Int = 1,
+  /** Interval entre imatges clau (I-frames), en segons. 2 s com Larix: menys bits gastats en imatges clau. */
+  val keyframeSec: Int = 2,
   val codec: Codec = Codec.H264,
+  /** Perfil H.264. High dona més qualitat per bit que Baseline (el que posa el mòbil si no es diu res). */
+  val profile: Profile = Profile.HIGH,
+  /** Abaixa la taxa sola quan la xarxa no dona l'abast (cua d'enviament creixent) i la torna a pujar. */
+  val adaptiveBitrate: Boolean = true,
   val audio: Boolean = true,
-  /** Latència SRT (memòria per recuperar pèrdues), en ms. */
-  val srtLatencyMs: Int = 200,
+  /** Latència SRT (marge per reenviar pèrdues), en ms. Ha de ser 3-4 vegades el RTT: amb la ràdio
+   *  s'han vist RTT de ~700 ms, i amb 200 ms els reenviaments arribaven tard i es perdia imatge. */
+  val srtLatencyMs: Int = 2000,
 ) {
 
   enum class Protocol(val defaultPort: Int) {
@@ -35,6 +41,9 @@ data class StreamConfig(
   }
 
   enum class Codec { H264, H265 }
+
+  /** Perfils H.264 (valors de MediaCodecInfo.CodecProfileLevel). En H.265 s'usa Main sempre. */
+  enum class Profile(val avcValue: Int) { HIGH(8), MAIN(2), BASELINE(1) }
 
   enum class Resolution(val width: Int, val height: Int, val label: String) {
     SD240(426, 240, "240p"),
@@ -79,7 +88,7 @@ data class StreamConfig(
   /** Cal reiniciar el codificador (i, si s'emet, l'emissió) per passar de `this` a `other`? */
   fun needsRestart(other: StreamConfig): Boolean =
     resolution != other.resolution || fps != other.fps || keyframeSec != other.keyframeSec ||
-      codec != other.codec || audio != other.audio
+      codec != other.codec || audio != other.audio || profile != other.profile
 
   /** Cal tornar a connectar amb el servidor? */
   fun needsReconnect(other: StreamConfig): Boolean = url() != other.url() || protocol != other.protocol
