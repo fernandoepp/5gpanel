@@ -26,7 +26,12 @@ import com.pedro.common.ConnectChecker
 import com.pedro.common.StreamingStatsReport
 import com.pedro.common.VideoCodec
 import com.pedro.encoder.input.sources.video.Camera2Source
+import com.pedro.library.base.StreamBase
 import com.pedro.library.generic.GenericStream
+import com.pedro.rtspserver.RtspServerStream
+import com.pedro.rtspserver.server.ClientListener
+import com.pedro.rtspserver.server.ServerClient
+import com.som5g.netinfo.NetData
 import com.pedro.library.util.QueueAwareBitrateAdapter
 import com.pedro.rtsp.rtsp.Protocol as RtspProtocol
 import com.som5g.R
@@ -46,7 +51,8 @@ import kotlin.concurrent.thread
  */
 class StreamService : Service(), ConnectChecker {
 
-  enum class State { IDLE, CONNECTING, LIVE, RETRYING, RESTARTING }
+  /** SERVING = mode directe: el mòbil és servidor RTSP i espera (o ja té) espectadors. */
+  enum class State { IDLE, CONNECTING, LIVE, RETRYING, RESTARTING, SERVING }
 
   /** Rep avisos (sempre al fil principal) quan canvia alguna dada. */
   interface Listener {
@@ -63,7 +69,7 @@ class StreamService : Service(), ConnectChecker {
   private val binder = LocalBinder()
   private val main = Handler(Looper.getMainLooper())
   private lateinit var store: StreamConfigStore
-  lateinit var stream: GenericStream
+  lateinit var stream: StreamBase
     private set
 
   /** Configuració triada per l'usuari (la que es desa). */
@@ -83,6 +89,9 @@ class StreamService : Service(), ConnectChecker {
   var signal: SignalMonitor.Snapshot? = null
     private set
   var state = State.IDLE
+    private set
+  /** Mode directe: mòbils que estan mirant. */
+  var viewers = 0
     private set
   var sentFps = 0
     private set
@@ -129,11 +138,7 @@ class StreamService : Service(), ConnectChecker {
     signalMonitor = SignalMonitor(this)
     cqiTable = store.loadCqiTable()
     autoCtl = AutoQualityController(cqiTable)
-    stream = GenericStream(this, this).apply {
-      getGlInterface().autoHandleOrientation = true
-      getStreamClient().setReTries(RETRIES)
-      setFpsListener { fps -> main.post { sentFps = fps; changed() } }
-    }
+    stream = createStream(cfg.direct)
     active = cfg
     if (!prepare(active)) {
       AppLog.w(TAG_LOG, "el codificador no accepta la configuració desada; es torna als valors per defecte")
@@ -145,6 +150,52 @@ class StreamService : Service(), ConnectChecker {
     AppLog.i(TAG_LOG, "servei creat: ${describe(active)}")
     updateAutoTicking()
   }
+
+  /** Emissor cap al servidor del core (GenericStream) o servidor RTSP dins del mòbil (directe). */
+  private fun createStream(direct: Boolean): StreamBase {
+    val s: StreamBase = if (direct) {
+      RtspServerStream(this, StreamConfig.DIRECT_PORT, this).apply {
+        getStreamClient().setClientListener(clientListener)
+      }
+    } else {
+      GenericStream(this, this).apply { getStreamClient().setReTries(RETRIES) }
+    }
+    s.getGlInterface().autoHandleOrientation = true
+    s.setFpsListener { fps -> main.post { sentFps = fps; changed() } }
+    return s
+  }
+
+  private val clientListener = object : ClientListener {
+    override fun onClientConnected(client: ServerClient) {
+      AppLog.i(TAG_LOG, "DIRECTE: espectador connectat ($client)")
+      main.post { viewers++; changed(getString(R.string.toast_viewer_in)) }
+    }
+
+    override fun onClientDisconnected(client: ServerClient) {
+      AppLog.i(TAG_LOG, "DIRECTE: espectador desconnectat ($client)")
+      main.post { viewers = (viewers - 1).coerceAtLeast(0); changed() }
+    }
+
+    override fun onClientNewBitrate(bitrate: Long, client: ServerClient) {
+      onNewBitrate(bitrate)
+    }
+
+    override fun onClientStreamingStats(report: StreamingStatsReport, client: ServerClient) {
+      onStreamingStats(report)
+    }
+  }
+
+  /** Canvia d'emissor (core <-> directe): cal alliberar la càmera i fer-ne un de nou. */
+  private fun rebuildStream(direct: Boolean) {
+    if (stream.isStreaming) stream.stopStream()
+    if (stream.isOnPreview) stream.stopPreview()
+    stream.release()
+    viewers = 0
+    stream = createStream(direct)
+  }
+
+  /** URL per mirar aquest mòbil en mode directe (amb la IP de dades mòbils). */
+  fun directUrl(): String? = NetData.mainIp(this)?.first?.let { StreamConfig.directUrl(it) }
 
   override fun onBind(intent: Intent?): IBinder = binder
 
@@ -200,9 +251,9 @@ class StreamService : Service(), ConnectChecker {
     retries = 0
     state = State.CONNECTING
     changed()
-    val url = active.url()
+    val url = if (active.direct) "servidor directe ${directUrl() ?: "(sense IP)"}" else active.url()
     AppLog.i(TAG_LOG, "EMETRE -> $url (${describe(active)}; xarxa: ${networkDescription()})")
-    if (active.protocol == StreamConfig.Protocol.SRT) {
+    if (active.direct || active.protocol == StreamConfig.Protocol.SRT) {
       beginStream()
       return
     }
@@ -238,6 +289,14 @@ class StreamService : Service(), ConnectChecker {
 
   private fun beginStream() {
     configureClient(active)
+    if (active.direct) {
+      // El servidor no "connecta": queda escoltant al port i els espectadors hi entren
+      viewers = 0
+      stream.startStream("")
+      state = State.SERVING
+      changed(getString(R.string.toast_direct_fmt, directUrl() ?: "?"))
+      return
+    }
     armWatchdog()
     stream.startStream(active.url())
   }
@@ -247,6 +306,7 @@ class StreamService : Service(), ConnectChecker {
     if (state != State.IDLE) AppLog.i(TAG_LOG, "aturat")
     disarmWatchdog()
     state = State.IDLE
+    viewers = 0
     lastReport = null
     sentFps = 0
     realBps = 0
@@ -333,10 +393,19 @@ class StreamService : Service(), ConnectChecker {
         stream.stopStream()
         disarmWatchdog()
       }
-      if (restart) {
+      val modeChange = prev.direct != next.direct
+      if (modeChange) {
+        AppLog.i(TAG_LOG, if (next.direct) "mode DIRECTE (el mòbil fa de servidor RTSP)" else "mode servidor del core")
+        rebuildStream(next.direct)
+        previewRemoved = true
+      }
+      if (restart || modeChange) {
         if (stream.isOnPreview) { stream.stopPreview(); previewRemoved = true }
         if (prepare(next)) {
           active = next
+        } else if (modeChange) {
+          lastPrepareFailed = true
+          active = StreamConfig(server = next.server, path = next.path, direct = next.direct).also { prepare(it) }
         } else {
           lastPrepareFailed = true
           AppLog.e(TAG_LOG, "el codificador no accepta ${describe(next)}; es torna a l'anterior")
@@ -440,9 +509,10 @@ class StreamService : Service(), ConnectChecker {
   }
 
   private fun configureClient(c: StreamConfig) {
-    val client = stream.getStreamClient()
-    client.setProtocol(if (c.protocol == StreamConfig.Protocol.RTSP_UDP) RtspProtocol.UDP else RtspProtocol.TCP)
-    client.setOnlyVideo(!c.audio)
+    (stream as? GenericStream)?.getStreamClient()?.setProtocol(
+      if (c.protocol == StreamConfig.Protocol.RTSP_UDP) RtspProtocol.UDP else RtspProtocol.TCP
+    )
+    stream.getStreamClient().setOnlyVideo(!c.audio)
   }
 
   // ---------------------------------------------------------------- ConnectChecker
@@ -472,6 +542,14 @@ class StreamService : Service(), ConnectChecker {
     main.post {
       if (!stream.isStreaming && state == State.IDLE) return@post
       lastError = reason
+      if (active.direct) {
+        // Servidor directe: no hi ha res a reintentar (p. ex. port ocupat o sense vídeo)
+        AppLog.e(TAG_LOG, "servidor directe: $reason")
+        stopLive()
+        lastError = reason
+        changed(getString(R.string.toast_failed_fmt, reason))
+        return@post
+      }
       armWatchdog()
       if (stream.getStreamClient().reTry(RETRY_DELAY_MS, reason, null)) {
         retries++
@@ -490,7 +568,7 @@ class StreamService : Service(), ConnectChecker {
     AppLog.i(TAG_LOG, "desconnectat")
     main.post {
       // En un reinici (canvi de fps/resolució) ja s'ha tornat a connectar: no el marquem com aturat
-      if (!stream.isStreaming) state = State.IDLE
+      if (!stream.isStreaming && state != State.SERVING) state = State.IDLE
       lastReport = null
       changed()
     }
@@ -563,6 +641,7 @@ class StreamService : Service(), ConnectChecker {
     )
     val title = when (state) {
       State.LIVE -> getString(R.string.notif_live_fmt, cfg.path)
+      State.SERVING -> getString(R.string.notif_direct_fmt, viewers)
       State.RETRYING -> getString(R.string.state_retrying_fmt, retries, RETRIES)
       State.RESTARTING -> getString(R.string.state_restarting)
       else -> getString(R.string.state_connecting)
@@ -575,7 +654,7 @@ class StreamService : Service(), ConnectChecker {
       .setSmallIcon(R.drawable.ic_stat_live)
       .setContentTitle(title)
       .setContentText(text)
-      .setSubText(active.url())
+      .setSubText(if (active.direct) directUrl() ?: "" else active.url())
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -589,7 +668,8 @@ class StreamService : Service(), ConnectChecker {
 
   private fun describe(c: StreamConfig) =
     "${c.protocol} ${c.resolution.label} ${c.encodedWidth}x${c.encodedHeight} ${c.fps} fps ${c.videoKbps} kbit/s " +
-      "${c.codec}/${c.profile} I=${c.keyframeSec}s àudio=${c.audio}${if (c.autoQuality) " AUTO" else ""}"
+      "${c.codec}/${c.profile} I=${c.keyframeSec}s àudio=${c.audio}${if (c.autoQuality) " AUTO" else ""}" +
+      if (c.direct) " DIRECTE" else ""
 
   /** Per on surt el trànsit (per al registre: Wi-Fi o mòbil). */
   private fun networkDescription(): String = try {

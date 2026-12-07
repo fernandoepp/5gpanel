@@ -192,4 +192,17 @@
   <string name="nt_iperf_head">iperf3 to %1$s:%2$d · %3$s · %4$d s · %5$d stream(s)</string>
   <string name="nt_iperf_result">Result: %1$s (%2$.1f MB in %3$.1f s)</string>
   <string name="viewer_detected_fmt">Video server found at %1$s</string>
+  <string name="toast_viewer_in">A phone is watching the stream</string>
+  <string name="toast_direct_fmt">Direct mode: the other phone must open %1$s</string>
+  <string name="notif_direct_fmt">Direct mode · %1$d watching</string>
+  <string name="state_serving_fmt">● DIRECT phone to phone · %1$d watching</string>
+  <string name="direct_url_fmt">To watch from another phone: Watch cameras &gt; Watch a phone directly &gt; %1$s</string>
+  <string name="cfg_direct">Direct phone-to-phone mode (without the core server)</string>
+  <string name="cfg_direct_help">This phone acts as the video server and the other watches it by IP. Traffic still goes radio → UPF → radio, but skips MediaMTX. Useful to compare latency.</string>
+  <string name="viewer_direct">Watch a phone directly (IP of the sending phone)</string>
+  <string name="viewer_direct_hint">e.g. 192.168.100.2</string>
+  <string name="player_clock">Clock to measure delay</string>
+  <string name="player_route_direct">phone → UPF → phone</string>
+  <string name="player_route_core">via core server</string>
+  <string name="player_rtt_fmt">Route: %1$s · ping RTT %2$s</string>
 </resources>

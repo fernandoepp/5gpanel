@@ -91,6 +91,16 @@ antena. Para cada valor hay una fila (resolución, fps, kbit/s) editable: manten
   puertos habituales del core) e iperf3 propio (TCP, subida/bajada, varios flujos) contra un `iperf3 -s` normal:
   `docker run --rm -p 5201:5201 networkstatic/iperf3 -s`.
 
+## Modo directo móvil a móvil (v0.5)
+⚙ > *Modo directo*: el móvil que emite hace de servidor RTSP (librería RTSP-Server, puerto 8554) y el otro lo abre en
+*Ver cámaras > Ver un móvil directamente* con su IP (la que da el core, p. ej. 192.168.100.2). En 5G no hay enlace
+directo por radio entre móviles (el *sidelink* PC5 no lo tienen ni el móvil ni ocudu): el tráfico va radio → UPF →
+radio, igual que con MediaMTX, pero sin pasar por el servidor. El UPF tiene que dejar pasar tráfico entre móviles.
+
+Para comparar rutas, el reproductor muestra la ruta y el RTT de ping al origen. **Retardo de vidre a vidre**: botón ⏱
+en el reproductor = reloj en milisegundos; enfoca ese reloj con la cámara del móvil que emite y haz una captura: la
+diferencia entre el reloj real y el que sale dentro del vídeo es el retardo total (con un solo reloj, sin sincronizar).
+
 ## Ver cámaras
 La lista sale de `http://IP:9998/metrics` (métricas de MediaMTX, solo lectura, sin clave), así que el core dice qué
 canales hay y se eligen tocándolos. Hace falta el core v21 o posterior: al arrancar, el agente pone al día la
