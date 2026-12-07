@@ -68,21 +68,48 @@ El audio va en AAC: lo guarda MediaMTX, pero el visor WebRTC del panel no lo rep
 Por defecto `som5g_<modelo>` (p. ej. `som5g_sm_a556b`). Si dos cámaras publican con el mismo nombre,
 MediaMTX expulsa a la primera y las dos entran en un bucle de reconexión («broken pipe»).
 
+## Si se queda «Conectando» (v0.4)
+- Con RTSP, antes de emitir se prueba la conexión TCP al servidor (3 s): si no responde, sale el motivo al momento.
+- Si en 25 s no se llega a «EN DIRECTO», se para y se muestra el último error (también en pantalla, «Último error»).
+- Pantalla **Registro** (botón 📋 en la emisión o en el menú): conexiones, errores, reintentos, cambios del modo
+  automático y, opcionalmente, el logcat de la app (incluye la librería de vídeo). Se puede copiar o compartir.
+
+## Calidad automática por CQI (v0.4)
+Casilla **AUTO** en la barra de abajo (o en ⚙). El CQI (1-15) es la calidad del canal que el móvil comunica a la
+antena. Para cada valor hay una fila (resolución, fps, kbit/s) editable: mantener pulsado AUTO o ⚙ > *Editar tabla CQI*.
+- Fuente del CQI: el informe CSI del módem si Android lo da (API 33+ y según fabricante); si no, se estima con la
+  SINR (umbrales aproximados de la tabla CQI 1 de 3GPP 38.214) y, en último caso, con la RSRP (poco fiable).
+- Se usa la mediana de 3 s. La tasa cambia al momento; resolución/fps solo si el nuevo valor aguanta 8 s y han pasado
+  15 s desde el último cambio (cada cambio corta 1-2 s). Si el CQI cae 3 escalones o más, baja en 2 s.
+- Sin lectura de CQI (p. ej. por Wi-Fi) se usan los valores manuales.
+
+## Información de red y herramientas (v0.4)
+- **Información de red**: operador y PLMN, 5G SA / NSA, celda servidora (NCI, PCI, TAC, NR-ARFCN con frecuencia,
+  bandas), vecinas, señal (SS-RSRP/RSRQ/SINR, CSI, CQI) y datos IP (IP del core, pasarela, DNS, MTU). Pide permisos de
+  ubicación (Android lo exige para ver la celda) y de estado del teléfono (para saber si es SA o NSA).
+- **Herramientas de red**: IP asignada, ping, traceroute (ping con TTL creciente), escaneo de una red /22-/32 (ping +
+  puertos habituales del core) e iperf3 propio (TCP, subida/bajada, varios flujos) contra un `iperf3 -s` normal:
+  `docker run --rm -p 5201:5201 networkstatic/iperf3 -s`.
+
 ## Ver cámaras
-La lista sale de `http://IP:9998/metrics` (métricas de MediaMTX, solo lectura, sin clave). Requiere el kit
-de streaming con `metrics: yes` y permiso `metrics` para todos (actualizado el 2026-12-07). Sin eso, se puede
-ver una cámara escribiendo su nombre. Reproducción: `rtsp://IP:8554/<camino>` por TCP (Media3/ExoPlayer).
+La lista sale de `http://IP:9998/metrics` (métricas de MediaMTX, solo lectura, sin clave), así que el core dice qué
+canales hay y se eligen tocándolos. Hace falta el core v21 o posterior: al arrancar, el agente pone al día la
+configuración de MediaMTX él solo. Si el servidor escrito no contesta, la app prueba 172.22.0.60 y 172.23.0.60.
+También se puede ver una cámara escribiendo su nombre. Reproducción: `rtsp://IP:8554/<camino>` por TCP (Media3).
 
 ## Estructura
 ```
 som5g/app/src/main/java/com/som5g/
   MainActivity.kt                 menú principal
+  log/                            registro de la app (AppLog) y su pantalla
+  radio/                          CQI: tabla, estimador, control automático, lectura de señal, cálculos ARFCN
+  netinfo/                        información de red
+  tools/                          ping/traceroute/escaneo, cliente iperf3 (con pruebas)
   streaming/StreamConfig.kt       parámetros, URL y validación (Kotlin puro, con pruebas)
-  streaming/StreamConfigStore.kt  guarda la última configuración
-  streaming/StreamService.kt      motor de emisión + notificación (segundo plano)
+  streaming/StreamConfigStore.kt  guarda la última configuración y la tabla CQI
+  streaming/StreamService.kt      motor de emisión + notificación (segundo plano) + modo automático
   streaming/StreamingActivity.kt  previsualización, datos en pantalla y diálogo de parámetros
-  viewer/MetricsParser.kt         lista de cámaras a partir de las métricas (con pruebas)
-  viewer/StreamListActivity.kt    lista de cámaras
-  viewer/PlayerActivity.kt        reproductor
+  streaming/CqiTableActivity.kt   tabla del modo automático
+  viewer/                         lista de cámaras (métricas) y reproductor
 ```
 Textos en castellano (por defecto), catalán (`values-ca`) e inglés (`values-en`).

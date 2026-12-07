@@ -10,9 +10,15 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- Informació de xarxa: cel·la servidora (ubicació) i tipus de xarxa 5G SA/NSA (estat del telèfon) -->
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
   <uses-feature android:name="android.hardware.camera.any" android:required="true" />
   <uses-feature android:name="android.hardware.microphone" android:required="false" />
+  <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
   <!-- usesCleartextTraffic: la llista de càmeres es llegeix per HTTP de la xarxa del core -->
   <application
@@ -55,5 +61,22 @@
       android:exported="false"
       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
       android:theme="@style/Theme.Som5g.Fullscreen" />
+
+    <activity
+      android:name=".streaming.CqiTableActivity"
+      android:exported="false" />
+
+    <activity
+      android:name=".netinfo.NetInfoActivity"
+      android:exported="false" />
+
+    <activity
+      android:name=".tools.NetToolsActivity"
+      android:exported="false"
+      android:windowSoftInputMode="adjustResize" />
+
+    <activity
+      android:name=".log.LogActivity"
+      android:exported="false" />
   </application>
 </manifest>

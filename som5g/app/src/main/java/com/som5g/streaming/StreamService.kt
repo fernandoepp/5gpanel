@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
@@ -28,6 +30,13 @@ import com.pedro.library.generic.GenericStream
 import com.pedro.library.util.QueueAwareBitrateAdapter
 import com.pedro.rtsp.rtsp.Protocol as RtspProtocol
 import com.som5g.R
+import com.som5g.log.AppLog
+import com.som5g.radio.AutoQualityController
+import com.som5g.radio.CqiProfile
+import com.som5g.radio.SignalMonitor
+import java.net.InetSocketAddress
+import java.net.Socket
+import kotlin.concurrent.thread
 
 /**
  * Motor d'emissió. Viu en un servei perquè l'emissió continuï amb la pantalla apagada o amb una
@@ -40,8 +49,11 @@ class StreamService : Service(), ConnectChecker {
   enum class State { IDLE, CONNECTING, LIVE, RETRYING, RESTARTING }
 
   /** Rep avisos (sempre al fil principal) quan canvia alguna dada. */
-  fun interface Listener {
+  interface Listener {
     fun onStreamEvent(message: String?)
+    /** El servei ha reiniciat el codificador pel seu compte (mode automàtic): cal tornar a posar
+     *  la previsualització. */
+    fun onPreviewRemoved() {}
   }
 
   inner class LocalBinder : Binder() {
@@ -54,7 +66,21 @@ class StreamService : Service(), ConnectChecker {
   lateinit var stream: GenericStream
     private set
 
+  /** Configuració triada per l'usuari (la que es desa). */
   var cfg: StreamConfig = StreamConfig()
+    private set
+  /** El que fa servir el codificador ara mateix: igual que [cfg] o, en mode automàtic, la
+   *  resolució/fps/taxa que toca pel CQI. */
+  var active: StreamConfig = StreamConfig()
+    private set
+  /** Últim error de connexió (es mostra a la pantalla mentre no s'està en directe). */
+  var lastError: String? = null
+    private set
+  /** Reintents fets des de l'últim cop que s'ha estat en directe. */
+  var retries = 0
+    private set
+  /** Darrera lectura de senyal (mode automàtic). */
+  var signal: SignalMonitor.Snapshot? = null
     private set
   var state = State.IDLE
     private set
@@ -74,6 +100,18 @@ class StreamService : Service(), ConnectChecker {
   var lastPrepareFailed = false
     private set
 
+  private lateinit var signalMonitor: SignalMonitor
+  private lateinit var autoCtl: AutoQualityController
+  private var autoTicking = false
+  private val autoTick = object : Runnable {
+    override fun run() {
+      onAutoTick()
+      if (autoTicking) main.postDelayed(this, AUTO_TICK_MS)
+    }
+  }
+  private val watchdog = Runnable { onConnectTimeout() }
+  private var watchdogArmed = false
+
   private var bitrateAdapter: QueueAwareBitrateAdapter? = null
   private var listener: Listener? = null
   private var wakeLock: PowerManager.WakeLock? = null
@@ -88,16 +126,24 @@ class StreamService : Service(), ConnectChecker {
     super.onCreate()
     store = StreamConfigStore(this)
     cfg = store.load()
+    signalMonitor = SignalMonitor(this)
+    cqiTable = store.loadCqiTable()
+    autoCtl = AutoQualityController(cqiTable)
     stream = GenericStream(this, this).apply {
       getGlInterface().autoHandleOrientation = true
       getStreamClient().setReTries(RETRIES)
       setFpsListener { fps -> main.post { sentFps = fps; changed() } }
     }
-    if (!prepare(cfg)) {
+    active = cfg
+    if (!prepare(active)) {
+      AppLog.w(TAG_LOG, "el codificador no accepta la configuració desada; es torna als valors per defecte")
       cfg = StreamConfig(path = cfg.path, server = cfg.server)
-      if (!prepare(cfg)) prepare(StreamConfig().also { cfg = it })
+      active = cfg
+      if (!prepare(active)) prepare(StreamConfig().also { cfg = it; active = it })
       store.save(cfg)
     }
+    AppLog.i(TAG_LOG, "servei creat: ${describe(active)}")
+    updateAutoTicking()
   }
 
   override fun onBind(intent: Intent?): IBinder = binder
@@ -108,6 +154,8 @@ class StreamService : Service(), ConnectChecker {
   }
 
   override fun onDestroy() {
+    autoTicking = false
+    main.removeCallbacksAndMessages(null)
     if (stream.isStreaming) stream.stopStream()
     stream.release()
     releaseWakeLock()
@@ -116,6 +164,7 @@ class StreamService : Service(), ConnectChecker {
 
   fun setListener(l: Listener?) {
     listener = l
+    updateAutoTicking()
   }
 
   // ---------------------------------------------------------------- previsualització
@@ -141,26 +190,96 @@ class StreamService : Service(), ConnectChecker {
   // ---------------------------------------------------------------- emissió
 
   fun startLive() {
-    if (stream.isStreaming) return
+    if (stream.isStreaming || checking) return
     // Servei iniciat (no només lligat) perquè sobrevisqui quan es tanca la pantalla
     ContextCompat.startForegroundService(this, Intent(this, StreamService::class.java))
     goForeground()
     acquireWakeLock()
-    configureClient(cfg)
+    updateAutoTicking()
+    lastError = null
+    retries = 0
     state = State.CONNECTING
-    stream.startStream(cfg.url())
     changed()
+    val url = active.url()
+    AppLog.i(TAG_LOG, "EMETRE -> $url (${describe(active)}; xarxa: ${networkDescription()})")
+    if (active.protocol == StreamConfig.Protocol.SRT) {
+      beginStream()
+      return
+    }
+    // RTSP va per TCP: es comprova primer que el servidor respon, així un servidor apagat o
+    // inaccessible dona un error clar en 3 s en lloc de quedar-se "Connectant".
+    checking = true
+    val host = active.server.trim()
+    val port = active.effectivePort
+    thread(name = "som5g-check") {
+      val err = try {
+        Socket().use { it.connect(InetSocketAddress(host, port), CHECK_TIMEOUT_MS) }
+        null
+      } catch (e: Exception) {
+        "${e.javaClass.simpleName}${e.message?.let { ": $it" } ?: ""}"
+      }
+      main.post {
+        checking = false
+        if (state != State.CONNECTING || stream.isStreaming) return@post // s'ha aturat mentrestant
+        if (err == null) {
+          AppLog.i(TAG_LOG, "servidor $host:$port accessible per TCP")
+          beginStream()
+        } else {
+          AppLog.e(TAG_LOG, "servidor $host:$port no respon: $err")
+          lastError = getString(R.string.err_unreachable_fmt, "$host:$port", err)
+          stopLive()
+          changed(lastError)
+        }
+      }
+    }
+  }
+
+  private var checking = false
+
+  private fun beginStream() {
+    configureClient(active)
+    armWatchdog()
+    stream.startStream(active.url())
   }
 
   fun stopLive() {
     if (stream.isStreaming) stream.stopStream()
+    if (state != State.IDLE) AppLog.i(TAG_LOG, "aturat")
+    disarmWatchdog()
     state = State.IDLE
     lastReport = null
     sentFps = 0
     realBps = 0
+    retries = 0
     releaseWakeLock()
     leaveForeground()
+    updateAutoTicking()
     changed()
+  }
+
+  // ---------------------------------------------------------------- temps límit de connexió
+
+  private fun armWatchdog() {
+    if (watchdogArmed) return
+    watchdogArmed = true
+    main.postDelayed(watchdog, CONNECT_TIMEOUT_MS)
+  }
+
+  private fun disarmWatchdog() {
+    watchdogArmed = false
+    main.removeCallbacks(watchdog)
+  }
+
+  /** Massa temps sense arribar a "en directe": s'atura i es diu per què. */
+  private fun onConnectTimeout() {
+    watchdogArmed = false
+    if (!stream.isStreaming || state == State.LIVE) return
+    val why = lastError ?: getString(R.string.err_no_answer)
+    AppLog.e(TAG_LOG, "temps esgotat (${CONNECT_TIMEOUT_MS / 1000} s) sense connectar: $why")
+    val msg = getString(R.string.err_timeout_fmt, (CONNECT_TIMEOUT_MS / 1000).toInt(), why)
+    stopLive()
+    lastError = msg
+    changed(msg)
   }
 
   /**
@@ -170,7 +289,30 @@ class StreamService : Service(), ConnectChecker {
    * @return true si s'ha hagut de treure la previsualització (la pantalla l'ha de tornar a lligar).
    */
   fun applyConfig(next: StreamConfig): Boolean {
-    val prev = cfg
+    if (next.autoQuality != cfg.autoQuality) {
+      AppLog.i(TAG_LOG, "mode automàtic per CQI: ${if (next.autoQuality) "activat" else "desactivat"}")
+      cqiTable = store.loadCqiTable()
+      autoCtl.setTable(cqiTable)
+      autoRejected = null
+    }
+    cfg = next
+    store.save(cfg)
+    updateAutoTicking()
+    return applyActive(autoTarget() ?: next)
+  }
+
+  /** En mode automàtic, la configuració que toca pel CQI actual (null si no hi ha lectura). */
+  private fun autoTarget(): StreamConfig? {
+    if (!cfg.autoQuality) return null
+    val d = autoCtl.update(SystemClock.elapsedRealtime(), signal?.cqi?.cqi) ?: return null
+    return withProfile(cfg, d.profile)
+  }
+
+  private fun withProfile(c: StreamConfig, p: CqiProfile) =
+    c.copy(resolution = p.resolution, fps = p.fps, videoKbps = p.kbps)
+
+  private fun applyActive(next: StreamConfig): Boolean {
+    val prev = active
     val wasStreaming = stream.isStreaming
     val restart = prev.needsRestart(next)
     val reconnect = prev.needsReconnect(next)
@@ -182,41 +324,86 @@ class StreamService : Service(), ConnectChecker {
         stream.setVideoBitrateOnFly(next.videoKbps * 1000)
         resetAdapter(next)
       }
-      cfg = next
+      active = next
     } else {
+      AppLog.i(TAG_LOG, (if (restart) "reinici del codificador: " else "reconnexió: ") + describe(next))
       if (wasStreaming) {
         state = State.RESTARTING
         changed()
         stream.stopStream()
+        disarmWatchdog()
       }
       if (restart) {
         if (stream.isOnPreview) { stream.stopPreview(); previewRemoved = true }
         if (prepare(next)) {
-          cfg = next
+          active = next
         } else {
           lastPrepareFailed = true
-          cfg = if (prepare(prev)) prev else StreamConfig().also { prepare(it) }
+          AppLog.e(TAG_LOG, "el codificador no accepta ${describe(next)}; es torna a l'anterior")
+          active = if (prepare(prev)) prev else StreamConfig().also { prepare(it) }
+          if (!next.autoQuality) { cfg = active; store.save(cfg) }
         }
       } else {
         if (next.videoKbps != prev.videoKbps) stream.setVideoBitrateOnFly(next.videoKbps * 1000)
         resetAdapter(next)
-        cfg = next
+        active = next
       }
       if (wasStreaming) {
-        configureClient(cfg)
         state = State.CONNECTING
         lastReport = null
-        stream.startStream(cfg.url())
+        retries = 0
+        beginStream()
       } else {
         state = State.IDLE
       }
     }
-    store.save(cfg)
     changed(if (lastPrepareFailed) getString(R.string.toast_prepare_failed) else null)
     return previewRemoved
   }
 
+  // ---------------------------------------------------------------- mode automàtic (CQI)
+
+  private fun updateAutoTicking() {
+    val want = cfg.autoQuality && (listener != null || stream.isStreaming)
+    if (want == autoTicking) return
+    autoTicking = want
+    main.removeCallbacks(autoTick)
+    if (want) main.post(autoTick)
+  }
+
+  private fun onAutoTick() {
+    if (!cfg.autoQuality) return
+    // La taula es pot haver editat a la seva pantalla (és a SharedPreferences, llegir-la és barat)
+    val t = store.loadCqiTable()
+    if (t != cqiTable) { cqiTable = t; autoCtl.setTable(t); autoRejected = null }
+    val snap = signalMonitor.read()
+    signal = snap
+    val d = autoCtl.update(SystemClock.elapsedRealtime(), snap.cqi.cqi)
+    if (d == null) { changed(); return }
+    val target = withProfile(cfg, d.profile)
+    val busy = state == State.CONNECTING || state == State.RETRYING || state == State.RESTARTING || checking
+    when {
+      active.needsRestart(target) -> if (!busy && target != autoRejected) {
+        AppLog.i(TAG_LOG, "AUTO: CQI ${d.cqi} (${snap.cqi.source}) -> ${p(d.profile)}")
+        if (applyActive(target)) listener?.onPreviewRemoved()
+        // Si el mòbil no admet aquesta combinació no es torna a provar cada segon
+        autoRejected = if (lastPrepareFailed) target else null
+      } else changed()
+      target.videoKbps != active.videoKbps -> {
+        AppLog.i(TAG_LOG, "AUTO: CQI ${d.cqi} -> taxa ${d.profile.kbps} kbit/s")
+        applyActive(target)
+      }
+      else -> changed()
+    }
+  }
+
+  private var autoRejected: StreamConfig? = null
+  private var cqiTable: List<CqiProfile> = emptyList()
+
+  private fun p(x: CqiProfile) = "${x.resolution.label} ${x.fps} fps ${x.kbps} kbit/s"
+
   private fun prepare(c: StreamConfig): Boolean = try {
+    AppLog.i(TAG_LOG, "prepara codificador: ${describe(c)}")
     stream.setVideoCodec(if (c.codec == StreamConfig.Codec.H265) VideoCodec.H265 else VideoCodec.H264)
     val videoOk = prepareVideoWithProfile(c)
     val audioOk = stream.prepareAudio(AUDIO_SAMPLE_RATE, true, AUDIO_BITRATE)
@@ -224,9 +411,9 @@ class StreamService : Service(), ConnectChecker {
     resetAdapter(c)
     videoOk && audioOk
   } catch (e: IllegalArgumentException) {
-    false
+    AppLog.e(TAG_LOG, "prepare", e); false
   } catch (e: IllegalStateException) {
-    false
+    AppLog.e(TAG_LOG, "prepare", e); false
   }
 
   /** Prova el perfil demanat i, si el codificador del mòbil no l'admet, els inferiors. */
@@ -261,26 +448,46 @@ class StreamService : Service(), ConnectChecker {
   // ---------------------------------------------------------------- ConnectChecker
 
   override fun onConnectionStarted(url: String) {
-    main.post { state = State.CONNECTING; bitrateAdapter?.reset(); changed() }
+    AppLog.i(TAG_LOG, "connectant a $url")
+    main.post {
+      state = if (retries > 0) State.RETRYING else State.CONNECTING
+      bitrateAdapter?.reset()
+      changed()
+    }
   }
 
   override fun onConnectionSuccess() {
-    main.post { state = State.LIVE; changed(getString(R.string.toast_connected)) }
+    AppLog.i(TAG_LOG, "CONNECTAT: en directe")
+    main.post {
+      disarmWatchdog()
+      state = State.LIVE
+      lastError = null
+      retries = 0
+      changed(getString(R.string.toast_connected))
+    }
   }
 
   override fun onConnectionFailed(reason: String) {
+    AppLog.w(TAG_LOG, "connexió fallida: $reason")
     main.post {
+      if (!stream.isStreaming && state == State.IDLE) return@post
+      lastError = reason
+      armWatchdog()
       if (stream.getStreamClient().reTry(RETRY_DELAY_MS, reason, null)) {
+        retries++
         state = State.RETRYING
         changed(getString(R.string.toast_retry_fmt, reason))
       } else {
+        AppLog.e(TAG_LOG, "sense més reintents: $reason")
         stopLive()
+        lastError = reason
         changed(getString(R.string.toast_failed_fmt, reason))
       }
     }
   }
 
   override fun onDisconnect() {
+    AppLog.i(TAG_LOG, "desconnectat")
     main.post {
       // En un reinici (canvi de fps/resolució) ja s'ha tornat a connectar: no el marquem com aturat
       if (!stream.isStreaming) state = State.IDLE
@@ -356,19 +563,19 @@ class StreamService : Service(), ConnectChecker {
     )
     val title = when (state) {
       State.LIVE -> getString(R.string.notif_live_fmt, cfg.path)
-      State.RETRYING -> getString(R.string.state_retrying)
+      State.RETRYING -> getString(R.string.state_retrying_fmt, retries, RETRIES)
       State.RESTARTING -> getString(R.string.state_restarting)
       else -> getString(R.string.state_connecting)
     }
     val text = getString(
-      R.string.notif_text_fmt, sentFps, cfg.fps, "${cfg.encodedWidth}×${cfg.encodedHeight}",
+      R.string.notif_text_fmt, sentFps, active.fps, "${active.encodedWidth}×${active.encodedHeight}",
       Format.kbps((realBps / 1000).toInt()),
     )
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_live)
       .setContentTitle(title)
       .setContentText(text)
-      .setSubText(cfg.url())
+      .setSubText(active.url())
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -379,6 +586,25 @@ class StreamService : Service(), ConnectChecker {
   }
 
   // ---------------------------------------------------------------- utilitats
+
+  private fun describe(c: StreamConfig) =
+    "${c.protocol} ${c.resolution.label} ${c.encodedWidth}x${c.encodedHeight} ${c.fps} fps ${c.videoKbps} kbit/s " +
+      "${c.codec}/${c.profile} I=${c.keyframeSec}s àudio=${c.audio}${if (c.autoQuality) " AUTO" else ""}"
+
+  /** Per on surt el trànsit (per al registre: Wi-Fi o mòbil). */
+  private fun networkDescription(): String = try {
+    val cm = getSystemService(ConnectivityManager::class.java)
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+    when {
+      caps == null -> "cap"
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mòbil"
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+      else -> "altra"
+    } + (cm.getLinkProperties(cm.activeNetwork)?.interfaceName?.let { " ($it)" } ?: "")
+  } catch (e: Exception) {
+    "?"
+  }
 
   private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
@@ -395,10 +621,15 @@ class StreamService : Service(), ConnectChecker {
 
   companion object {
     const val ACTION_STOP = "com.som5g.streaming.STOP"
+    const val RETRIES = 10
+    private const val TAG_LOG = "emissor"
+    /** Si en aquest temps no s'arriba a "en directe", s'atura i es mostra el motiu. */
+    private const val CONNECT_TIMEOUT_MS = 25_000L
+    private const val CHECK_TIMEOUT_MS = 3000
+    private const val AUTO_TICK_MS = 1000L
     private const val CHANNEL_ID = "streaming"
     private const val NOTIF_ID = 5
     private const val NOTIFY_EVERY_MS = 1000L
-    private const val RETRIES = 10
     private const val RETRY_DELAY_MS = 3000L
     private const val AUDIO_SAMPLE_RATE = 44100
     private const val AUDIO_BITRATE = 96 * 1000

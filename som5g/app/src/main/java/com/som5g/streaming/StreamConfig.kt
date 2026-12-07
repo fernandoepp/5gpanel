@@ -31,6 +31,8 @@ data class StreamConfig(
   /** Latència SRT (marge per reenviar pèrdues), en ms. Ha de ser 3-4 vegades el RTT: amb la ràdio
    *  s'han vist RTT de ~700 ms, i amb 200 ms els reenviaments arribaven tard i es perdia imatge. */
   val srtLatencyMs: Int = 2000,
+  /** Mode automàtic: resolució, fps i taxa segons el CQI de la ràdio (taula editable 1-15). */
+  val autoQuality: Boolean = false,
 ) {
 
   enum class Protocol(val defaultPort: Int) {

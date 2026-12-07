@@ -2,6 +2,8 @@ package com.som5g.streaming
 
 import android.content.Context
 import android.os.Build
+import com.som5g.radio.CqiProfile
+import com.som5g.radio.CqiProfiles
 
 /** Desa i recupera l'última configuració d'emissió (SharedPreferences). */
 class StreamConfigStore(context: Context) {
@@ -40,6 +42,7 @@ class StreamConfigStore(context: Context) {
       adaptiveBitrate = prefs.getBoolean("adaptiveBitrate", d.adaptiveBitrate),
       audio = prefs.getBoolean("audio", d.audio),
       srtLatencyMs = prefs.getInt("srtLatencyMs", d.srtLatencyMs),
+      autoQuality = prefs.getBoolean("autoQuality", d.autoQuality),
     ).let { if (it.validate().isEmpty()) it else d }
   }
 
@@ -60,7 +63,15 @@ class StreamConfigStore(context: Context) {
       .putBoolean("adaptiveBitrate", c.adaptiveBitrate)
       .putBoolean("audio", c.audio)
       .putInt("srtLatencyMs", c.srtLatencyMs)
+      .putBoolean("autoQuality", c.autoQuality)
       .apply()
+  }
+
+  /** Taula del mode automàtic (CQI 1-15). */
+  fun loadCqiTable(): List<CqiProfile> = CqiProfiles.decode(prefs.getString("cqiTable", null))
+
+  fun saveCqiTable(t: List<CqiProfile>) {
+    prefs.edit().putString("cqiTable", CqiProfiles.encode(t)).apply()
   }
 
   private companion object {

@@ -30,6 +30,8 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.pedro.common.Throughput
 import com.som5g.R
+import com.som5g.log.LogActivity
+import com.som5g.radio.CqiSource
 import com.som5g.padForSystemBars
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -49,6 +51,8 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
 
   private lateinit var preview: SurfaceView
   private lateinit var txtState: TextView
+  private lateinit var txtAuto: TextView
+  private lateinit var cbAuto: CheckBox
   private lateinit var txtFps: TextView
   private lateinit var txtQuality: TextView
   private lateinit var txtBitrate: TextView
@@ -128,11 +132,17 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
     refreshOverlay()
   }
 
+  override fun onPreviewRemoved() {
+    if (surfaceReady) svc?.attachPreview(preview)
+  }
+
   // ---------------------------------------------------------------- vistes
 
   private fun bindViews() {
     preview = findViewById(R.id.preview)
     txtState = findViewById(R.id.txt_state)
+    txtAuto = findViewById(R.id.txt_auto)
+    cbAuto = findViewById(R.id.cb_auto)
     txtFps = findViewById(R.id.txt_fps)
     txtQuality = findViewById(R.id.txt_quality)
     txtBitrate = findViewById(R.id.txt_bitrate)
@@ -166,6 +176,16 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
     }
     findViewById<Button>(R.id.btn_switch).setOnClickListener { svc?.switchCamera() }
     findViewById<Button>(R.id.btn_settings).setOnClickListener { showConfigDialog() }
+    findViewById<Button>(R.id.btn_log).setOnClickListener { startActivity(Intent(this, LogActivity::class.java)) }
+    cbAuto.setOnCheckedChangeListener { _, checked ->
+      if (updatingControls) return@setOnCheckedChangeListener
+      val c = svc?.cfg ?: return@setOnCheckedChangeListener
+      if (checked != c.autoQuality) {
+        apply(c.copy(autoQuality = checked))
+        toast(getString(if (checked) R.string.toast_auto_on else R.string.toast_auto_off))
+      }
+    }
+    cbAuto.setOnLongClickListener { startActivity(Intent(this, CqiTableActivity::class.java)); true }
 
     spFps.adapter = overlayAdapter(StreamConfig.FPS_CHOICES.map { it.toString() })
     spResolution.adapter = overlayAdapter(StreamConfig.Resolution.entries.map { it.label })
@@ -219,28 +239,45 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
 
   /** Posa els controls ràpids d'acord amb la configuració del servei. */
   private fun refreshControls() {
-    val cfg = svc?.cfg ?: return
+    val s = svc ?: return
+    val cfg = s.active
+    val auto = s.cfg.autoQuality
     updatingControls = true
+    cbAuto.isChecked = auto
     val fpsIdx = StreamConfig.FPS_CHOICES.indexOf(cfg.fps)
     if (fpsIdx >= 0) spFps.setSelection(fpsIdx, false)
     spResolution.setSelection(cfg.resolution.ordinal, false)
-    sbBitrate.progress = nearestStep(cfg.videoKbps)
+    if (!sbBitrate.isPressed) sbBitrate.progress = nearestStep(cfg.videoKbps)
     txtBitrateTarget.text = Format.kbps(cfg.videoKbps)
+    // En automàtic els valors els posa el CQI: es veuen però no es toquen
+    spFps.isEnabled = !auto
+    spResolution.isEnabled = !auto
+    sbBitrate.isEnabled = !auto
     updatingControls = false
   }
 
   private fun refreshOverlay() {
     val s = svc ?: return
-    val cfg = s.cfg
+    val cfg = s.active
     val (stateText, color) = when (s.state) {
-      StreamService.State.IDLE -> R.string.state_idle to R.color.state_idle
-      StreamService.State.CONNECTING -> R.string.state_connecting to R.color.state_connecting
-      StreamService.State.LIVE -> R.string.state_live to R.color.state_live
-      StreamService.State.RETRYING -> R.string.state_retrying to R.color.state_connecting
-      StreamService.State.RESTARTING -> R.string.state_restarting to R.color.state_connecting
+      StreamService.State.IDLE -> getString(R.string.state_idle) to R.color.state_idle
+      StreamService.State.CONNECTING -> getString(R.string.state_connecting) to R.color.state_connecting
+      StreamService.State.LIVE -> getString(R.string.state_live) to R.color.state_live
+      StreamService.State.RETRYING ->
+        getString(R.string.state_retrying_fmt, s.retries, StreamService.RETRIES) to R.color.state_connecting
+      StreamService.State.RESTARTING -> getString(R.string.state_restarting) to R.color.state_connecting
     }
-    txtState.setText(stateText)
+    txtState.text = stateText
     txtState.setTextColor(ContextCompat.getColor(this, color))
+
+    if (s.cfg.autoQuality) {
+      txtAuto.visibility = View.VISIBLE
+      val r = s.signal?.cqi
+      txtAuto.text = if (r?.cqi == null) getString(R.string.auto_no_cqi)
+      else getString(R.string.auto_fmt, r.cqi, getString(sourceText(r.source)))
+    } else {
+      txtAuto.visibility = View.GONE
+    }
 
     val live = s.state == StreamService.State.LIVE
     txtFps.text = if (live) getString(R.string.fps_fmt, s.sentFps, cfg.fps)
@@ -256,7 +293,9 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
     else getString(R.string.bitrate_idle_fmt, targetText)
 
     val r = s.lastReport
-    txtNet.visibility = if (live && r != null) View.VISIBLE else View.GONE
+    val err = s.lastError
+    txtNet.visibility = if ((live && r != null) || (!live && err != null)) View.VISIBLE else View.GONE
+    if (!live && err != null) txtNet.text = getString(R.string.last_error_fmt, err)
     if (live && r != null) {
       val net = when (r.throughput) {
         Throughput.SUFFICIENT -> getString(R.string.net_ok)
@@ -289,6 +328,10 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
     val spCodec = v.findViewById<Spinner>(R.id.sp_codec)
     val spProfile = v.findViewById<Spinner>(R.id.sp_profile)
     val cbAdaptive = v.findViewById<CheckBox>(R.id.cb_adaptive)
+    val cbAutoCfg = v.findViewById<CheckBox>(R.id.cb_auto_cfg)
+    v.findViewById<Button>(R.id.btn_cqi_table).setOnClickListener {
+      startActivity(Intent(this, CqiTableActivity::class.java))
+    }
     val rowSrt = v.findViewById<View>(R.id.row_srt_latency)
     val etSrt = v.findViewById<EditText>(R.id.et_srt_latency)
     val cbAudio = v.findViewById<CheckBox>(R.id.cb_audio)
@@ -317,6 +360,7 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
       spCodec.setSelection(c.codec.ordinal)
       spProfile.setSelection(c.profile.ordinal)
       cbAdaptive.isChecked = c.adaptiveBitrate
+      cbAutoCfg.isChecked = c.autoQuality
       etSrt.setText(c.srtLatencyMs.toString())
       cbAudio.isChecked = c.audio
     }
@@ -336,6 +380,7 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
       adaptiveBitrate = cbAdaptive.isChecked,
       audio = cbAudio.isChecked,
       srtLatencyMs = etSrt.text.toString().trim().toIntOrNull() ?: -1,
+      autoQuality = cbAutoCfg.isChecked,
     )
 
     fun refreshPreview() {
@@ -376,13 +421,17 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
         txtTest.setText(R.string.err_server); return@setOnClickListener
       }
       txtTest.setText(R.string.test_running)
+      val c = read()
+      // SRT va per UDP (no es pot provar amb una connexió): es prova l'RTSP del mateix servidor
+      val port = if (c.protocol == StreamConfig.Protocol.SRT) 8554 else c.effectivePort
+      val target = "$host:$port"
       thread(name = "som5g-test") {
         val msg = try {
           val t0 = SystemClock.elapsedRealtime()
-          Socket().use { it.connect(InetSocketAddress(host, 8554), 3000) }
-          getString(R.string.test_ok_fmt, host, (SystemClock.elapsedRealtime() - t0).toInt())
+          Socket().use { it.connect(InetSocketAddress(host, port), 3000) }
+          getString(R.string.test_ok_fmt, target, (SystemClock.elapsedRealtime() - t0).toInt())
         } catch (e: Exception) {
-          getString(R.string.test_fail_fmt, host, e.javaClass.simpleName)
+          getString(R.string.test_fail_fmt, target, e.javaClass.simpleName)
         }
         runOnUiThread { txtTest.text = msg }
       }
@@ -441,6 +490,13 @@ class StreamingActivity : AppCompatActivity(), StreamService.Listener {
   }
 
   // ---------------------------------------------------------------- utilitats
+
+  private fun sourceText(src: CqiSource) = when (src) {
+    CqiSource.REPORTED -> R.string.cqi_src_reported
+    CqiSource.SINR -> R.string.cqi_src_sinr
+    CqiSource.RSRP -> R.string.cqi_src_rsrp
+    CqiSource.NONE -> R.string.cqi_src_none
+  }
 
   private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 

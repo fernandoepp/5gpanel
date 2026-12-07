@@ -9,7 +9,10 @@ import android.os.IBinder
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import com.som5g.log.LogActivity
+import com.som5g.netinfo.NetInfoActivity
 import com.som5g.streaming.StreamService
+import com.som5g.tools.NetToolsActivity
 import com.som5g.streaming.StreamingActivity
 import com.som5g.viewer.StreamListActivity
 
@@ -42,6 +45,15 @@ class MainActivity : AppCompatActivity() {
     }
     findViewById<View>(R.id.card_viewer).setOnClickListener {
       startActivity(Intent(this, StreamListActivity::class.java))
+    }
+    findViewById<View>(R.id.card_netinfo).setOnClickListener {
+      startActivity(Intent(this, NetInfoActivity::class.java))
+    }
+    findViewById<View>(R.id.card_nettools).setOnClickListener {
+      startActivity(Intent(this, NetToolsActivity::class.java))
+    }
+    findViewById<View>(R.id.card_log).setOnClickListener {
+      startActivity(Intent(this, LogActivity::class.java))
     }
 
     val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
