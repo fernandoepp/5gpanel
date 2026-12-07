@@ -4,7 +4,7 @@ plugins {
 
 android {
   namespace = "com.som5g"
-  compileSdk = 36
+  compileSdk = 37
 
   defaultConfig {
     applicationId = "com.som5g"
