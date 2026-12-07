@@ -9,6 +9,16 @@ class StreamConfigStore(context: Context) {
 
   fun load(): StreamConfig {
     val d = StreamConfig()
+    if (prefs.getInt("version", 1) < VERSION) {
+      // v0.1 tenia SRT amb 200 ms i imatge clau cada 1 s: es passa als valors nous i es manté
+      // només el servidor i el camí.
+      val migrated = d.copy(
+        server = prefs.getString("server", d.server) ?: d.server,
+        path = prefs.getString("path", d.path) ?: d.path,
+      ).let { if (it.validate().isEmpty()) it else d }
+      save(migrated)
+      return migrated
+    }
     return StreamConfig(
       server = prefs.getString("server", d.server) ?: d.server,
       protocol = enumOr(prefs.getString("protocol", null), d.protocol),
@@ -19,6 +29,8 @@ class StreamConfigStore(context: Context) {
       videoKbps = prefs.getInt("videoKbps", d.videoKbps),
       keyframeSec = prefs.getInt("keyframeSec", d.keyframeSec),
       codec = enumOr(prefs.getString("codec", null), d.codec),
+      profile = enumOr(prefs.getString("profile", null), d.profile),
+      adaptiveBitrate = prefs.getBoolean("adaptiveBitrate", d.adaptiveBitrate),
       audio = prefs.getBoolean("audio", d.audio),
       srtLatencyMs = prefs.getInt("srtLatencyMs", d.srtLatencyMs),
     ).let { if (it.validate().isEmpty()) it else d }
@@ -26,6 +38,7 @@ class StreamConfigStore(context: Context) {
 
   fun save(c: StreamConfig) {
     prefs.edit()
+      .putInt("version", VERSION)
       .putString("server", c.server)
       .putString("protocol", c.protocol.name)
       .putInt("port", c.port)
@@ -35,9 +48,15 @@ class StreamConfigStore(context: Context) {
       .putInt("videoKbps", c.videoKbps)
       .putInt("keyframeSec", c.keyframeSec)
       .putString("codec", c.codec.name)
+      .putString("profile", c.profile.name)
+      .putBoolean("adaptiveBitrate", c.adaptiveBitrate)
       .putBoolean("audio", c.audio)
       .putInt("srtLatencyMs", c.srtLatencyMs)
       .apply()
+  }
+
+  private companion object {
+    const val VERSION = 2
   }
 
   private inline fun <reified T : Enum<T>> enumOr(name: String?, def: T): T =

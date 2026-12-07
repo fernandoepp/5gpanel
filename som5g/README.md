@@ -41,12 +41,20 @@ Requisitos: Android 8.0 o superior. Librería de emisión: [RootEncoder](https:/
 ## Protocolos y el NAT del UPF
 | Protocolo | URL que genera | Nota |
 |---|---|---|
-| **SRT** (por defecto) | `srt://IP:8890?streamid=publish:cam1&latency=200` | Recupera pérdidas; pasa por el NAT del UPF. |
-| RTSP por TCP | `rtsp://IP:8554/cam1` | Pasa por el NAT; con pérdidas de radio puede congelarse. |
+| **RTSP por TCP** (por defecto, como Larix) | `rtsp://IP:8554/cam1` | Pasa por el NAT; TCP reenvía lo perdido. |
+| SRT | `srt://IP:8890?streamid=publish:cam1&latency=2000` | Recupera pérdidas solo si la latencia es 3-4 veces el RTT de la radio (se han visto ~700 ms). |
 | RTSP por UDP | `rtsp://IP:8554/cam1` | Detrás del NAT del UPF MediaMTX corta a los 10 s. Solo para comparar. |
 
 H.265 ocupa menos, pero el visor WebRTC del panel puede no mostrarlo en todos los navegadores: para el panel, H.264.
 El audio va en AAC: lo guarda MediaMTX, pero el visor WebRTC del panel no lo reproduce (WebRTC solo admite Opus).
+
+## Calidad (v0.2, comparada con Larix)
+- H.264 perfil **High** (si el móvil no lo admite, baja a Main y luego Baseline; en pantalla se ve el que se usa).
+  Sin indicarlo, muchos móviles codifican en Baseline: a la misma tasa se ve peor.
+- Imagen clave cada **2 s** (antes 1 s: se gastaban más bits en imágenes clave).
+- **Tasa adaptativa** (activable en ⚙): si la cola de envío crece, baja la tasa y luego la vuelve a subir hasta la
+  configurada. Evita que la cola de subida de la radio dispare el retardo (RTT de 700 ms en la primera prueba).
+- El codificador va en tasa constante (CBR) cuando el móvil lo admite (lo fija la librería).
 
 ## Estructura
 ```

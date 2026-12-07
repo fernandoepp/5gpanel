@@ -42,10 +42,10 @@
   <string name="cfg_apply">Aplicar</string>
   <string name="cfg_cancel">Cancel·lar</string>
   <string name="cfg_reset">Per defecte</string>
-  <string name="proto_srt">SRT (recomanat)</string>
-  <string name="proto_rtsp_tcp">RTSP per TCP</string>
+  <string name="proto_srt">SRT</string>
+  <string name="proto_rtsp_tcp">RTSP per TCP (recomanat, com Larix)</string>
   <string name="proto_rtsp_udp">RTSP per UDP</string>
-  <string name="help_srt">UDP amb recuperació de pèrdues. Passa pel NAT de l\'UPF. La latència és el marge per reenviar el que es perd.</string>
+  <string name="help_srt">UDP amb recuperació de pèrdues. La latència ha de ser 3-4 vegades el RTT de la ràdio (amb ~700 ms de RTT, 2000-3000 ms); si és menor, els reenviaments arriben tard i es perd imatge.</string>
   <string name="help_rtsp_tcp">El vídeo va dins la connexió TCP: passa pel NAT de l\'UPF, però amb pèrdues a la ràdio es pot congelar.</string>
   <string name="help_rtsp_udp">Avís: darrere del NAT de l\'UPF el servidor talla la sessió als 10 s. Fes-lo servir només per comparar.</string>
   <string name="test_running">Comprovant…</string>
@@ -64,4 +64,7 @@
   <string name="toast_prepare_failed">El mòbil no admet aquesta combinació (resolució, fps o còdec). Es torna a l\'anterior.</string>
   <string name="toast_permissions">Calen els permisos de càmera i micròfon.</string>
   <string name="toast_bitrate_applied_fmt">Taxa canviada a %1$s sense tallar</string>
+  <string name="cfg_profile">Perfil H.264 (High = més qualitat per bit)</string>
+  <string name="cfg_adaptive">Taxa adaptativa: baixar sola si la xarxa no dona l\'abast</string>
+  <string name="adapted_fmt">%1$s (adaptada, màx. %2$s)</string>
 </resources>

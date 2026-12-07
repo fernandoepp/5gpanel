@@ -52,6 +52,17 @@ class StreamConfigTest {
     assertFalse(a.needsReconnect(a.copy(videoKbps = 6000)))
     assertTrue(a.needsRestart(a.copy(fps = 15)))
     assertTrue(a.needsRestart(a.copy(resolution = StreamConfig.Resolution.SD480)))
-    assertTrue(a.needsReconnect(a.copy(protocol = StreamConfig.Protocol.RTSP_TCP)))
+    assertTrue(a.needsReconnect(a.copy(protocol = StreamConfig.Protocol.SRT)))
+    assertTrue(a.needsRestart(a.copy(profile = StreamConfig.Profile.BASELINE)))
+    assertFalse(a.needsRestart(a.copy(adaptiveBitrate = false)))
+  }
+
+  @Test
+  fun defaultsLikeLarix() {
+    val d = StreamConfig()
+    assertEquals(StreamConfig.Protocol.RTSP_TCP, d.protocol)
+    assertEquals(2, d.keyframeSec)
+    assertEquals(StreamConfig.Profile.HIGH, d.profile)
+    assertTrue(d.srtLatencyMs >= 1000)
   }
 }

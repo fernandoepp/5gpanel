@@ -121,6 +121,16 @@
       </LinearLayout>
     </LinearLayout>
 
+    <TextView style="@style/CfgLabel" android:text="@string/cfg_profile" />
+    <Spinner android:id="@+id/sp_profile" style="@style/CfgField" />
+
+    <CheckBox
+      android:id="@+id/cb_adaptive"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="8dp"
+      android:text="@string/cfg_adaptive" />
+
     <LinearLayout
       android:id="@+id/row_srt_latency"
       android:layout_width="match_parent"
