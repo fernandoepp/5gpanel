@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingStart="20dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="20dp">
+
+    <TextView style="@style/CfgLabel" android:text="@string/cfg_server" />
+    <EditText
+      android:id="@+id/et_server"
+      style="@style/CfgField"
+      android:hint="@string/cfg_server_hint"
+      android:inputType="textUri"
+      android:importantForAutofill="no" />
+
+    <TextView style="@style/CfgLabel" android:text="@string/cfg_protocol" />
+    <Spinner android:id="@+id/sp_protocol" style="@style/CfgField" />
+    <TextView
+      android:id="@+id/txt_protocol_help"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:textSize="12sp"
+      android:alpha="0.7" />
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="horizontal">
+      <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView style="@style/CfgLabel" android:text="@string/cfg_path" />
+        <EditText
+          android:id="@+id/et_path"
+          style="@style/CfgField"
+          android:inputType="text"
+          android:importantForAutofill="no" />
+      </LinearLayout>
+      <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView style="@style/CfgLabel" android:text="@string/cfg_port" />
+        <EditText
+          android:id="@+id/et_port"
+          style="@style/CfgField"
+          android:hint="@string/cfg_port_auto"
+          android:inputType="number"
+          android:importantForAutofill="no" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <TextView style="@style/CfgLabel" android:text="@string/cfg_resolution" />
+    <Spinner android:id="@+id/sp_cfg_resolution" style="@style/CfgField" />
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="horizontal">
+      <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView style="@style/CfgLabel" android:text="@string/cfg_fps" />
+        <EditText
+          android:id="@+id/et_fps"
+          style="@style/CfgField"
+          android:inputType="number"
+          android:importantForAutofill="no" />
+      </LinearLayout>
+      <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView style="@style/CfgLabel" android:text="@string/cfg_bitrate" />
+        <EditText
+          android:id="@+id/et_bitrate"
+          style="@style/CfgField"
+          android:inputType="number"
+          android:importantForAutofill="no" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="horizontal">
+      <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView style="@style/CfgLabel" android:text="@string/cfg_keyframe" />
+        <EditText
+          android:id="@+id/et_keyframe"
+          style="@style/CfgField"
+          android:inputType="number"
+          android:importantForAutofill="no" />
+      </LinearLayout>
+      <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView style="@style/CfgLabel" android:text="@string/cfg_codec" />
+        <Spinner android:id="@+id/sp_codec" style="@style/CfgField" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+      android:id="@+id/row_srt_latency"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical">
+      <TextView style="@style/CfgLabel" android:text="@string/cfg_srt_latency" />
+      <EditText
+        android:id="@+id/et_srt_latency"
+        style="@style/CfgField"
+        android:inputType="number"
+        android:importantForAutofill="no" />
+    </LinearLayout>
+
+    <CheckBox
+      android:id="@+id/cb_audio"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="8dp"
+      android:text="@string/cfg_audio" />
+
+    <TextView style="@style/CfgLabel" android:text="@string/cfg_url" />
+    <TextView
+      android:id="@+id/txt_url_preview"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:fontFamily="monospace"
+      android:textIsSelectable="true"
+      android:textSize="12sp" />
+    <TextView
+      android:id="@+id/txt_viewer_url"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:fontFamily="monospace"
+      android:textIsSelectable="true"
+      android:textSize="11sp"
+      android:alpha="0.7" />
+
+    <Button
+      android:id="@+id/btn_test_server"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="8dp"
+      android:text="@string/cfg_test_server" />
+    <TextView
+      android:id="@+id/txt_test_result"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginBottom="8dp"
+      android:textSize="12sp" />
+  </LinearLayout>
+</ScrollView>

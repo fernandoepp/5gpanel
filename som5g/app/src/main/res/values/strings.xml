@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name" translatable="false">SOM5G</string>
+  <string name="main_subtitle">Herramientas para la red 5G del laboratorio</string>
+  <string name="tool_streaming">📹  Vídeo en directo (streaming)</string>
+  <string name="tool_streaming_desc">Envía la cámara al servidor de vídeo del core por SRT o RTSP.</string>
+  <string name="main_more_tools">Próximamente: más herramientas 5G.</string>
+  <string name="version_fmt">Versión %1$s</string>
+  <string name="switch_camera">Cambiar de cámara</string>
+  <string name="settings">Parámetros</string>
+  <string name="go_live">EMITIR</string>
+  <string name="stop_live">PARAR</string>
+  <string name="fps_short" translatable="false">FPS</string>
+  <string name="resolution_short">Res.</string>
+  <string name="bitrate_short">Tasa</string>
+  <string name="state_idle">● Sin emitir</string>
+  <string name="state_connecting">● Conectando…</string>
+  <string name="state_live">● EN DIRECTO</string>
+  <string name="state_retrying">● Reintentando…</string>
+  <string name="state_restarting">● Aplicando cambios…</string>
+  <string name="fps_fmt">FPS enviados: %1$d / %2$d</string>
+  <string name="fps_idle_fmt">FPS: — / %1$d</string>
+  <string name="quality_fmt">Calidad: %1$s · %2$s · I cada %3$d s</string>
+  <string name="bitrate_fmt">Tasa: %1$s real / %2$s objetivo</string>
+  <string name="bitrate_idle_fmt">Tasa objetivo: %1$s</string>
+  <string name="net_fmt">Cola %1$d KB · red %2$s · descartados %3$d</string>
+  <string name="net_ok">suficiente</string>
+  <string name="net_low">INSUFICIENTE</string>
+  <string name="net_unknown" translatable="false">—</string>
+  <string name="cfg_title">Parámetros de la emisión</string>
+  <string name="cfg_server">Servidor de vídeo (IP del MediaMTX)</string>
+  <string name="cfg_server_hint" translatable="false">172.22.0.60</string>
+  <string name="cfg_protocol">Protocolo</string>
+  <string name="cfg_path">Nombre del camino</string>
+  <string name="cfg_port">Puerto</string>
+  <string name="cfg_port_auto" translatable="false">auto</string>
+  <string name="cfg_resolution">Resolución</string>
+  <string name="cfg_fps">Imágenes por segundo</string>
+  <string name="cfg_bitrate">Tasa de vídeo (kbit/s)</string>
+  <string name="cfg_keyframe">Imagen clave cada (s)</string>
+  <string name="cfg_codec">Códec</string>
+  <string name="cfg_srt_latency">Latencia SRT (ms)</string>
+  <string name="cfg_audio">Enviar audio (micrófono, AAC)</string>
+  <string name="cfg_url">URL que se usará</string>
+  <string name="cfg_viewer_fmt">Para verlo: %1$s (o la pestaña Streaming del panel)</string>
+  <string name="cfg_test_server">Comprobar servidor</string>
+  <string name="cfg_apply">Aplicar</string>
+  <string name="cfg_cancel">Cancelar</string>
+  <string name="cfg_reset">Por defecto</string>
+  <string name="proto_srt">SRT (recomendado)</string>
+  <string name="proto_rtsp_tcp">RTSP por TCP</string>
+  <string name="proto_rtsp_udp">RTSP por UDP</string>
+  <string name="help_srt">UDP con recuperación de pérdidas. Pasa por el NAT del UPF. La latencia es el margen para reenviar lo perdido.</string>
+  <string name="help_rtsp_tcp">El vídeo va dentro de la conexión TCP: pasa por el NAT del UPF, pero con pérdidas en la radio puede congelarse.</string>
+  <string name="help_rtsp_udp">Aviso: detrás del NAT del UPF el servidor corta la sesión a los 10 s. Úsalo solo para comparar.</string>
+  <string name="test_running">Comprobando…</string>
+  <string name="test_ok_fmt">Servidor accesible (%1$s:8554, %2$d ms).</string>
+  <string name="test_fail_fmt">No responde %1$s:8554: %2$s. ¿Está activado el streaming en el panel y el móvil conectado al 5G?</string>
+  <string name="err_server">La IP o el nombre del servidor no es válido.</string>
+  <string name="err_path">El nombre del camino solo admite letras, números, _ - . ~ y /.</string>
+  <string name="err_port">El puerto debe estar entre 1 y 65535 (o vacío).</string>
+  <string name="err_fps">Las imágenes por segundo deben estar entre 1 y 60.</string>
+  <string name="err_bitrate">La tasa debe estar entre 100 y 50000 kbit/s.</string>
+  <string name="err_keyframe">La imagen clave debe ir cada 1 a 10 s.</string>
+  <string name="err_srt_latency">La latencia SRT debe estar entre 20 y 8000 ms.</string>
+  <string name="toast_connected">Conectado: enviando vídeo</string>
+  <string name="toast_failed_fmt">No se pudo emitir: %1$s</string>
+  <string name="toast_retry_fmt">Conexión perdida, reintentando (%1$s)</string>
+  <string name="toast_prepare_failed">El móvil no admite esta combinación (resolución, fps o códec). Se vuelve a la anterior.</string>
+  <string name="toast_permissions">Hacen falta los permisos de cámara y micrófono.</string>
+  <string name="toast_bitrate_applied_fmt">Tasa cambiada a %1$s sin cortar</string>
+</resources>
