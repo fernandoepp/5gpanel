@@ -34,7 +34,7 @@ jobs:
       - name: Proves i APK de depuració
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: som5g-debug-apk
           path: som5g/app/build/outputs/apk/debug/*.apk
@@ -55,7 +55,7 @@ jobs:
           fi
           gh release upload som5g-latest som5g.apk --clobber
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: som5g-test-reports
