@@ -134,6 +134,20 @@
       android:layout_marginTop="8dp"
       android:text="@string/cfg_adaptive" />
 
+    <CheckBox
+      android:id="@+id/cb_auto_cfg"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="4dp"
+      android:text="@string/cfg_auto" />
+
+    <Button
+      android:id="@+id/btn_cqi_table"
+      style="?android:attr/buttonBarButtonStyle"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:text="@string/cqi_edit" />
+
     <LinearLayout
       android:id="@+id/row_srt_latency"
       android:layout_width="match_parent"

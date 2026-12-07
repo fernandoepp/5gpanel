@@ -88,9 +88,45 @@
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
       android:layout_marginTop="16dp"
+      android:layout_marginBottom="8dp"
+      android:text="@string/main_section_network"
+      android:textAllCaps="true"
       android:textSize="12sp"
-      android:alpha="0.6"
-      android:text="@string/main_more_tools" />
+      android:textStyle="bold"
+      android:alpha="0.7" />
+
+    <!-- Informació de la xarxa -->
+    <LinearLayout
+      android:id="@+id/card_netinfo"
+      style="@style/MenuCard">
+      <TextView style="@style/MenuCardIcon" android:text="📶" />
+      <LinearLayout style="@style/MenuCardTexts">
+        <TextView style="@style/MenuCardTitle" android:text="@string/tool_netinfo" />
+        <TextView style="@style/MenuCardDesc" android:text="@string/tool_netinfo_desc" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <!-- Eines de xarxa -->
+    <LinearLayout
+      android:id="@+id/card_nettools"
+      style="@style/MenuCard">
+      <TextView style="@style/MenuCardIcon" android:text="🛠" />
+      <LinearLayout style="@style/MenuCardTexts">
+        <TextView style="@style/MenuCardTitle" android:text="@string/tool_nettools" />
+        <TextView style="@style/MenuCardDesc" android:text="@string/tool_nettools_desc" />
+      </LinearLayout>
+    </LinearLayout>
+
+    <!-- Registre -->
+    <LinearLayout
+      android:id="@+id/card_log"
+      style="@style/MenuCard">
+      <TextView style="@style/MenuCardIcon" android:text="📋" />
+      <LinearLayout style="@style/MenuCardTexts">
+        <TextView style="@style/MenuCardTitle" android:text="@string/tool_log" />
+        <TextView style="@style/MenuCardDesc" android:text="@string/tool_log_desc" />
+      </LinearLayout>
+    </LinearLayout>
 
     <TextView
       android:id="@+id/txt_version"

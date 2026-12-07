@@ -1929,6 +1929,35 @@ def streaming_aplica(accio):
     return {'ok': True, 'passos': passos}
 
 
+def streaming_al_dia():
+    """En arrencar l'agent: si el MediaMTX ja corria amb un fitxer d'abans de la v20 (sense
+    mètriques al 9998, que és d'on l'app SOM5G treu la llista de càmeres), el reescriu i el
+    reinicia. Així no cal desactivar i tornar a activar el streaming després d'actualitzar."""
+    try:
+        s = stream_cfg()
+        if not s['permes']:
+            return
+        yml = os.path.join(s['dir'], 'mediamtx.yml')
+        try:
+            with open(yml) as h:
+                actual = h.read()
+        except OSError:
+            return
+        if 'metricsAddress' in actual and 'action: metrics' in actual:
+            return
+        if _stream_contenidor(s).get('estat') != 'running':
+            return
+        with STREAM_LOCK:
+            with open(yml, 'w') as h:
+                h.write(_stream_yaml(_stream_api_pass(s), [_stream_ip_host()]))
+            os.chmod(yml, 0o644)
+            rc, out = run([CFG['docker_bin'], 'restart', s['contenidor']], timeout=60)
+        print('agent5g: configuració de MediaMTX posada al dia (mètriques :9998)'
+              + ('' if rc == 0 else f'; docker restart: {out.strip()[-200:]}'), flush=True)
+    except Exception as e:                    # no ha d'aturar mai l'arrencada de l'agent
+        print(f'agent5g: no he pogut posar al dia MediaMTX: {e}', flush=True)
+
+
 def streaming_whep(cami, sdp):
     """Negociació WebRTC (WHEP) del visor del panell: només l'SDP passa per aquí; el vídeo va
     directe del navegador al PC (UDP 8189)."""
@@ -4120,6 +4149,7 @@ def main():
         ENLLAC = Enllac()
         threading.Thread(target=ENLLAC.escolta, daemon=True,
                          args=(enl.get('listen') or '0.0.0.0', int(enl.get('port') or ENLLAC_PORT))).start()
+    threading.Thread(target=streaming_al_dia, daemon=True).start()
     if CFG.get('core'):                       # ràdio: truca al core
         enllac_radio()
     if not CFG['listen']:                     # no escolta cap port: només l'enllaç
