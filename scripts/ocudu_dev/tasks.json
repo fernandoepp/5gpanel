@@ -1,0 +1,68 @@
+// 5gpanel - modo desarrollador de ocudu. Abre en VS Code la carpeta ocudu (no la de encima).
+// Ctrl+Shift+B = compilar gnb. Las demás: Ctrl+Shift+P > "Tasks: Run Task".
+{
+  "version": "2.0.0",
+  "options": {
+    "cwd": "${workspaceFolder}"
+  },
+  "tasks": [
+    {
+      "label": "ocudu: compilar gnb",
+      "type": "shell",
+      "command": "bash docker/compilar_gnb.sh",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": {
+        "owner": "cpp",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^/src/(.*):(\\d+):(\\d+):\\s+(warning|error|fatal error):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    },
+    {
+      "label": "ocudu: compilar y arrancar gnb",
+      "type": "shell",
+      "command": "bash docker/compilar_gnb.sh --arranca && sleep 10 && docker logs ocudu_gnb --tail 30",
+      "group": "build",
+      "problemMatcher": {
+        "owner": "cpp",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^/src/(.*):(\\d+):(\\d+):\\s+(warning|error|fatal error):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    },
+    {
+      "label": "ocudu: logs del gnb (en directo)",
+      "type": "shell",
+      "command": "docker logs -f --tail 50 ocudu_gnb",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "ocudu: volver al gnb original",
+      "type": "shell",
+      "command": "bash docker/compilar_gnb.sh --original && docker compose -f docker/docker-compose.yml up -d --no-deps --force-recreate gnb",
+      "problemMatcher": []
+    }
+  ]
+}

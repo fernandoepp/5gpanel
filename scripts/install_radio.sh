@@ -23,6 +23,10 @@
 #   --sin-build            no construir la imagen ni arrancar el gNB (solo configurar + agente)
 #   --sin-agente           no instalar el agente del panel
 #   --forzar               volver a instalar el agente aunque ya esté
+#   --desarrollo           modo desarrollador: para modificar el código de ocudu. Instala
+#                          docker/compilar_gnb.sh (compila solo lo que cambia: segundos en vez de
+#                          ~40 min), su contenedor de compilación y las tareas de VS Code
+#                          (.vscode/tasks.json, Ctrl+Shift+B). Tarda ~15-40 min más la primera vez.
 #
 # Volver a ejecutarlo no rehace lo que ya está: si el agente ya está instalado no se toca
 # (para poner la versión nueva: sudo agent5g > Actualizar desde GitHub, o desinstala.sh --radio y
@@ -43,7 +47,7 @@
 # ============================================================================
 set -euo pipefail
 OCUDU_REPO="${OCUDU_REPO:-https://gitlab.com/ocudu/ocudu.git}"
-CORE_IP=""; RADIO_IP=""; EMPAR=""; OCUDU=""; AMB_BUILD=1; AMB_AGENT=1; FORCAR=0
+CORE_IP=""; RADIO_IP=""; EMPAR=""; OCUDU=""; AMB_BUILD=1; AMB_AGENT=1; FORCAR=0; DESARROLLO=0
 
 pas()   { echo; echo "==> [$1] $2"; }
 info()  { echo "    $*"; }
@@ -60,6 +64,7 @@ while [[ $# -gt 0 ]]; do
         --sense-build|--sin-build)   AMB_BUILD=0 ;;
         --sense-agent|--sin-agente)  AMB_AGENT=0 ;;
         --forcar|--forzar)           FORCAR=1 ;;
+        --desarrollo|--desenvolupament) DESARROLLO=1 ;;
         -h|--help)       sed -n '3,/^# =====/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)               error "opción desconocida: $1" ;;
     esac
@@ -511,6 +516,53 @@ PY
     else
         avis "agent5g no ha arrancado: journalctl -u agent5g -n 30"
     fi
+fi
+
+# --- 9. modo desarrollador: compilación incremental del gNB + VS Code ---------------------
+if (( DESARROLLO )); then
+    pas 9 "Modo desarrollador de ocudu (compilación incremental + VS Code)"
+    D="$SRC/scripts/ocudu_dev"; GRUP="$(id -gn "$USUARI")"
+    # una versión anterior de este modo modificaba el Dockerfile a mano: devolver el original
+    # (ahora el Dockerfile de ocudu no se toca; compilar_gnb.sh genera docker/Dockerfile.dev)
+    if grep -q 'afegit per a compilació ràpida' "$DOCKER_DIR/Dockerfile" 2>/dev/null \
+       && [[ -f "$DOCKER_DIR/Dockerfile.orig_20261208" ]]; then
+        cp -a "$DOCKER_DIR/Dockerfile.orig_20261208" "$DOCKER_DIR/Dockerfile"
+        info "Dockerfile de ocudu devuelto a su versión original"
+    fi
+    install -o "$USUARI" -g "$GRUP" -m 755 "$D/compilar_gnb.sh" "$DOCKER_DIR/compilar_gnb.sh"
+    install -o "$USUARI" -g "$GRUP" -m 644 "$D/docker-compose.dev.yml" "$DOCKER_DIR/docker-compose.dev.yml"
+    install -d -o "$USUARI" -g "$GRUP" "$OCUDU/.vscode"
+    if [[ -f "$OCUDU/.vscode/tasks.json" ]] && ! grep -q 'ocudu: compilar gnb' "$OCUDU/.vscode/tasks.json"; then
+        install -o "$USUARI" -g "$GRUP" -m 644 "$D/tasks.json" "$OCUDU/.vscode/tasks.5gpanel.json"
+        avis "ya tenías un .vscode/tasks.json propio: no se toca; las tareas están en .vscode/tasks.5gpanel.json"
+    else
+        install -o "$USUARI" -g "$GRUP" -m 644 "$D/tasks.json" "$OCUDU/.vscode/tasks.json"
+    fi
+    # que "git status" de ocudu no muestre estos ficheros (solo local, no se sube a ningún sitio)
+    if [[ -d "$OCUDU/.git/info" ]]; then
+        for p in /docker/compilar_gnb.sh /docker/docker-compose.dev.yml /docker/Dockerfile.dev /.vscode/; do
+            grep -qxF "$p" "$OCUDU/.git/info/exclude" 2>/dev/null || echo "$p" >> "$OCUDU/.git/info/exclude"
+        done
+    fi
+    BUILD_DEV="$(dirname "$OCUDU")/ocudu-build"
+    install -d -o "$USUARI" -g "$GRUP" "$BUILD_DEV"
+    if (( AMB_BUILD )); then
+        info "primera compilación incremental: otra vez la gNB entera (~15-40 min); las siguientes, segundos"
+        if HOST_UID="$(id -u "$USUARI")" HOST_GID="$(id -g "$USUARI")" OCUDU_BUILD_DIR="$BUILD_DEV" \
+           bash "$DOCKER_DIR/compilar_gnb.sh"; then
+            info "listo: la imagen ocudu/gnb ya lleva el gnb compilado en $BUILD_DEV (la anterior: ocudu/gnb:original)"
+        else
+            avis "la primera compilación ha fallado: revisa la salida y vuelve a lanzar 'bash $DOCKER_DIR/compilar_gnb.sh'"
+        fi
+        chown "$USUARI:$GRUP" "$DOCKER_DIR/Dockerfile.dev" 2>/dev/null || true
+    else
+        info "sin compilar (--sin-build): la primera vez, cd $OCUDU && bash docker/compilar_gnb.sh"
+    fi
+    info "uso: edita el código en $OCUDU y luego, desde esa carpeta:"
+    info "  bash docker/compilar_gnb.sh            compila solo lo que ha cambiado"
+    info "  bash docker/compilar_gnb.sh --arranca  compila y reinicia el gNB"
+    info "  bash docker/compilar_gnb.sh --original vuelve a la imagen de antes"
+    info "VS Code: abre la carpeta $OCUDU (no la de encima) y pulsa Ctrl+Shift+B"
 fi
 
 echo
