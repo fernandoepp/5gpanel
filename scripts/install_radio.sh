@@ -538,9 +538,20 @@ if (( DESARROLLO )); then
     else
         install -o "$USUARI" -g "$GRUP" -m 644 "$D/tasks.json" "$OCUDU/.vscode/tasks.json"
     fi
+    # navegación de código (ir a la definición, valor de las constantes...) con clangd
+    if [[ -f "$OCUDU/.vscode/settings.json" ]] && ! grep -q 'compile-commands-dir' "$OCUDU/.vscode/settings.json"; then
+        install -o "$USUARI" -g "$GRUP" -m 644 "$D/settings.json" "$OCUDU/.vscode/settings.5gpanel.json"
+        avis "ya tenías un .vscode/settings.json propio: no se toca; la configuración de clangd está en .vscode/settings.5gpanel.json"
+    else
+        install -o "$USUARI" -g "$GRUP" -m 644 "$D/settings.json" "$OCUDU/.vscode/settings.json"
+    fi
+    command -v clangd >/dev/null && command -v g++ >/dev/null \
+        || { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clangd g++ >/dev/null 2>&1 \
+             && info "instalados clangd y g++ (navegación de código en VS Code)" \
+             || avis "no se han podido instalar clangd y g++: sudo apt install clangd g++"; }
     # que "git status" de ocudu no muestre estos ficheros (solo local, no se sube a ningún sitio)
     if [[ -d "$OCUDU/.git/info" ]]; then
-        for p in /docker/compilar_gnb.sh /docker/docker-compose.dev.yml /docker/Dockerfile.dev /.vscode/; do
+        for p in /docker/compilar_gnb.sh /docker/docker-compose.dev.yml /docker/Dockerfile.dev /.vscode/ /compile_commands.json /.cache/; do
             grep -qxF "$p" "$OCUDU/.git/info/exclude" 2>/dev/null || echo "$p" >> "$OCUDU/.git/info/exclude"
         done
     fi
@@ -563,6 +574,8 @@ if (( DESARROLLO )); then
     info "  bash docker/compilar_gnb.sh --arranca  compila y reinicia el gNB"
     info "  bash docker/compilar_gnb.sh --original vuelve a la imagen de antes"
     info "VS Code: abre la carpeta $OCUDU (no la de encima) y pulsa Ctrl+Shift+B"
+    info "  instala la extensión clangd (llvm-vs-code-extensions.vscode-clangd) para ir a las definiciones"
+    info "  y ver el valor de las constantes (usa el compile_commands.json que genera compilar_gnb.sh)"
 fi
 
 echo
