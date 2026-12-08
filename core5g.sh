@@ -1718,6 +1718,12 @@ rol_radio() {
     else
         args+=(--sense-agent)
     fi
+    echo " Modo desarrollador: para modificar el código de ocudu. Después de cada cambio solo se"
+    echo " recompila lo que ha cambiado (segundos en vez de ~40 min) y se puede compilar desde"
+    echo " VS Code (Ctrl+Shift+B). La instalación tarda ~15-40 min más la primera vez."
+    if si_no "¿Instalar el modo desarrollador?"; then
+        args+=(--desarrollo)
+    fi
     (( FORCAR )) && args+=(--forcar)
     si_no "¿Continuar?" || { echo "Cancelado."; exit 0; }
     obtenir_codi_instal

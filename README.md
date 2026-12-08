@@ -35,6 +35,7 @@ sudo bash core5g.sh
 - **Core**: el menú de siempre (red, versión, instalar). El agente y el panel web son el extra «panel5g» de la versión genérica.
 - **Radio**: ejecuta `scripts/install_radio.sh` (Docker, ocudu, gNodeB) y pregunta si instala también el agente del panel. Con agente pide el código de emparejamiento.
   Los logs del gNB quedan acotados para que no llenen el disco: `docker logs` máx. 3 × 50 MB, `gnb.log` recortado cada 5 min por `retalla-log-gnb.timer` (máx. ~300 MB, ajustable en `/etc/default/retalla-log-gnb`), nivel `warning` y pcap desactivados.
+  También pregunta por el **modo desarrollador** (`--desarrollo`), pensado para modificar el código de ocudu; ver [Modo desarrollador de ocudu](#modo-desarrollador-de-ocudu).
 - **UPF**: ejecuta `scripts/install_upf.sh` y pregunta lo mismo. Sin agente, solo pide la IP del core, y el core se separa a mano (extra «sin UPF»).
 - **Core con panel5g**: no pregunta por el UPF. Si después instalas un UPF con agente en otro PC (`sudo emparella-upf <nombre>` en el core), el UPF llama al core y el SMF pasa a usarlo solo (modo automático del panel). La pregunta «sin UPF» con la IP del UPF solo sale si instalas el core sin panel5g.
 - **Desinstalar**: `scripts/desinstala.sh`.
@@ -397,7 +398,7 @@ pero sí la clave privada del agente de esa radio: no lo publiques. Se guarda ta
 `/root/certs-5g/emparellament-<nombre>.txt` por si prefieres copiarlo con scp.
 
 ## Instalación de la radio (guía de despliegue, apartado de la parte radio)
-`sudo bash scripts/install_radio.sh [--core IP] [--radio IP] [--emparellament fichero] [--ocudu DIR] [--sense-build] [--sense-agent]`
+`sudo bash scripts/install_radio.sh [--core IP] [--radio IP] [--emparellament fichero] [--ocudu DIR] [--sense-build] [--sense-agent] [--desarrollo]`
 1. git, curl y Docker (get.docker.com), usuario al grupo docker.
 2. `git clone https://gitlab.com/ocudu/ocudu.git` en `~/ocudu` (si ya está, no toca el código).
 3. `docker/docker-compose.yml` unificado (Anexo A): un solo servicio `gnb`, `network_mode: host`, toda la
@@ -417,3 +418,19 @@ parametrizadas (`RX_ANTENA`/`TX_ANTENA`, 1 por defecto) y el gNB arranca en segu
 `agent5g`, `ngap-capture` y `ua-capture` son servicios systemd habilitados con `Restart=always`,
 `RestartSec=3` y sin límite de reintentos (`StartLimitIntervalSec=0`): arrancan solos al encender el PC,
 vuelven si se caen o se reinicia Docker, y no dependen del panel (si el panel se reinicia, los agentes siguen).
+
+## Modo desarrollador de ocudu
+`install_radio.sh --desarrollo` (en `core5g.sh`, rol Radio, la pregunta «¿Instalar el modo desarrollador?»)
+sirve para modificar el código de ocudu sin recompilarlo todo cada vez. Instala:
+- `docker/compilar_gnb.sh`: compila **solo el programa `gnb`** (no los 11 de la imagen normal) dentro de un
+  contenedor `ocudu_dev` que tiene los compiladores y UHD/DPDK/ROHC. El código se monta desde el host y los `.o`
+  se guardan en `<ocudu>/../ocudu-build`, así que después del primer cambio solo se recompila lo que ha cambiado
+  (~10 s si se toca un `.cpp`; mucho más si se toca un `.h` común). Luego crea `ocudu/gnb` = `ocudu/gnb:original`
+  + el binario nuevo: `docker-compose.yml`, el panel y el agente no cambian.
+  Opciones: `--arranca` (reinicia el gNB) y `--original` (vuelve a la imagen de antes).
+- `docker/docker-compose.dev.yml` y `docker/Dockerfile.dev` (generado: el `Dockerfile` de ocudu + una etapa `dev`;
+  el `Dockerfile` original no se toca, así `git pull` en ocudu sigue funcionando).
+- `.vscode/tasks.json`: abre en VS Code la carpeta de ocudu y pulsa **Ctrl+Shift+B** para compilar; los errores
+  salen en «Problemas» con enlace a la línea. Más tareas en Ctrl+Shift+P > «Tasks: Run Task».
+La instalación hace una primera compilación completa del `gnb` (~15-40 min más).
+

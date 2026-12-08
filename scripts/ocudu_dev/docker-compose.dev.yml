@@ -1,0 +1,22 @@
+# Contenedor de desarrollo de ocudu (modo desarrollador, 5gpanel). Lo usa compilar_gnb.sh.
+# No toca el docker-compose.yml normal ni el contenedor ocudu_gnb.
+#   /src   = la carpeta ocudu del host (lo que edites en el host se compila aquí)
+#   /build = la compilación, fuera del repositorio (<ocudu>/../ocudu-build); se conserva entre compilaciones
+services:
+  dev:
+    container_name: ocudu_dev
+    image: ocudu/dev
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.dev
+      target: dev
+      args:
+        OS: ${OS:-ubuntu}
+        OS_VERSION: ${OS_VERSION:-26.04}
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    network_mode: none
+    working_dir: /src
+    volumes:
+      - ..:/src
+      - ${OCUDU_BUILD_DIR:-../../ocudu-build}:/build
+    command: ["sleep", "infinity"]
