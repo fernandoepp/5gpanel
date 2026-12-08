@@ -91,14 +91,25 @@ $DEV up -d dev >/dev/null
 echo "== Compilando gnb con $JOBS hilos (en $OCUDU_BUILD_DIR)"
 docker exec ocudu_dev bash -c "
   set -e
-  if [ ! -f /build/CMakeCache.txt ]; then
+  if [ ! -f /build/CMakeCache.txt ] || [ ! -f /build/compile_commands.json ]; then
     cmake -S /src -B /build -DBUILD_TESTING=False -DENABLE_UHD=On -DENABLE_DPDK=On \
-          -DMARCH=native -DCMAKE_INSTALL_PREFIX=/opt/ocudu
+          -DMARCH=native -DCMAKE_INSTALL_PREFIX=/opt/ocudu -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
   fi
   cmake --build /build --target gnb -j$JOBS
 "
 BIN="$OCUDU_BUILD_DIR/apps/gnb/gnb"
 [[ -x "$BIN" ]] || { echo "No se ha generado $BIN"; exit 1; }
+
+# 4b. compile_commands.json para VS Code (clangd): cómo se compila cada fichero, con las rutas
+#     del contenedor (/src, /build) cambiadas por las del host. Así VS Code encuentra las cabeceras,
+#     las definiciones y los valores de las constantes.
+CC_DEV="$OCUDU_BUILD_DIR/compile_commands.json"; CC_HOST="$OCUDU/compile_commands.json"
+if [[ -f "$CC_DEV" && ( ! -f "$CC_HOST" || "$CC_DEV" -nt "$CC_HOST" ) ]]; then
+  sed -e "s#\\([\" =I]\\)/src/#\\1$OCUDU/#g"   -e "s#\\([\" =I]\\)/src\\([\" ]\\)#\\1$OCUDU\\2#g" \
+      -e "s#\\([\" =I]\\)/build/#\\1$OCUDU_BUILD_DIR/#g" -e "s#\\([\" =I]\\)/build\\([\" ]\\)#\\1$OCUDU_BUILD_DIR\\2#g" \
+      "$CC_DEV" > "$CC_HOST.tmp" && mv "$CC_HOST.tmp" "$CC_HOST"
+  echo "== VS Code: $CC_HOST actualizado"
+fi
 
 # 5. Imagen ocudu/gnb = original + binario nuevo (segundos, no recompila nada)
 USUARIO_IMG=$(docker image inspect -f '{{.Config.User}}' ocudu/gnb:original)

@@ -432,5 +432,9 @@ sirve para modificar el código de ocudu sin recompilarlo todo cada vez. Instala
   el `Dockerfile` original no se toca, así `git pull` en ocudu sigue funcionando).
 - `.vscode/tasks.json`: abre en VS Code la carpeta de ocudu y pulsa **Ctrl+Shift+B** para compilar; los errores
   salen en «Problemas» con enlace a la línea. Más tareas en Ctrl+Shift+P > «Tasks: Run Task».
+- `.vscode/settings.json` + `compile_commands.json`: navegación de código con la extensión **clangd**
+  (ir a la definición, referencias, valor de las constantes al pasar el ratón). `compilar_gnb.sh` genera
+  `compile_commands.json` en la raíz de ocudu cambiando las rutas del contenedor por las del host. La primera vez
+  clangd indexa todo ocudu (un buen rato; con `-j=2` y prioridad baja para no molestar al gNB).
 La instalación hace una primera compilación completa del `gnb` (~15-40 min más).
 

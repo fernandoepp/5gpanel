@@ -1,0 +1,15 @@
+// 5gpanel - modo desarrollador de ocudu: navegación de código con clangd.
+// Necesita la extensión "clangd" (llvm-vs-code-extensions.vscode-clangd) y, en el PC, clangd y g++
+// (sudo apt install clangd g++). compile_commands.json lo genera docker/compilar_gnb.sh.
+{
+  "clangd.arguments": [
+    "--compile-commands-dir=${workspaceFolder}",
+    "--background-index",
+    "--background-index-priority=low",
+    "-j=2",
+    "--header-insertion=never",
+    "--query-driver=/usr/bin/**"
+  ],
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "files.watcherExclude": { "**/ocudu-build/**": true }
+}
