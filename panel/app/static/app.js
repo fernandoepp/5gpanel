@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v21';
+const VERSIO = 'v22';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -11,7 +11,7 @@ function mostraError(txt) {
 window.addEventListener('error', (e) => mostraError(`${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno}`));
 window.addEventListener('unhandledrejection', (e) => mostraError(String(e.reason && (e.reason.stack || e.reason.message) || e.reason)));
 let ME = null;
-let timerStr = null, timerUpf = null, timerEstat = null, timerLogs = null, timerUE = null, timerGnb = null, timerVoip = null, timerRadio = null;
+let timerUer = null, timerStr = null, timerUpf = null, timerEstat = null, timerLogs = null, timerUE = null, timerGnb = null, timerVoip = null, timerRadio = null;
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -23,6 +23,23 @@ function el(tag, attrs = {}, ...kids) {
   for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : String(k));
   return e;
 }
+
+// Informació extra (explicacions, d'on surten les dades...): al final de la pàgina, no entremig.
+function info(tab, clau, ...nodes) {
+  const peu = document.querySelector(`#tab-${tab} .info-pag`);
+  if (!peu) return;
+  const cos = peu.querySelector('.info-cos');
+  let b = cos.querySelector(`[data-info="${clau}"]`);
+  const fills = nodes.flat().filter((n) => n != null && n !== false);
+  if (!fills.length) { if (b) b.remove(); } else {
+    const nou = el('div', { class: 'info-bloc', 'data-info': clau }, ...fills);
+    if (b) b.replaceWith(nou); else cos.append(nou);
+  }
+  peu.hidden = !cos.querySelector('.info-bloc, p:not(:empty)');
+}
+const nota = (...t) => el('p', { class: 'nota' }, ...t);
+// punt d'estat (en lloc de pastilles): ok / warn / error / neutre
+const punt = (cls, txt, title) => el('span', { class: `estat-punt ${cls || ''}`, title: title || null }, txt);
 
 async function api(method, url, body) {
   const h = { 'Accept': 'application/json' };
@@ -63,7 +80,7 @@ pintaBotoTema();
 
 // ------------------------------------------------------------ equips (fixos i descoberts)
 const SELECTS_TOTS = ['#log-desti', '#his-desti'];
-const SELECTS_CORE = ['#ue-desti', '#gnb-desti', '#sub-desti', '#upf-desti'];
+const SELECTS_CORE = ['#ue-desti', '#gnb-desti', '#sub-desti', '#upf-desti', '#uer-desti'];
 function omplirSelects() {
   const omple = (id, llista) => {
     const s = $(id), cur = s.value;
@@ -112,13 +129,14 @@ function tab(nom) {
   document.querySelectorAll('.tab').forEach((t) => (t.hidden = t.id !== `tab-${nom}`));
   clearInterval(timerEstat); clearInterval(timerLogs); clearInterval(timerUE); clearInterval(timerGnb); clearInterval(timerRadio);
   clearInterval(timerVoip); timerVoip = null; clearInterval(timerUpf);
-  clearInterval(timerStr);
+  clearInterval(timerStr); clearInterval(timerUer); timerUer = null;
+  if (nom === 'ueransim') carregaUer();
   if (nom === 'streaming') { carregaStreaming(); timerStr = setInterval(() => $('#str-auto').checked && !document.hidden && !STR_ENVIANT && carregaStreaming(), 3000); }
   if (nom !== 'estat') refrescaEquips();
   if (nom === 'upf') { carregaUpf(); timerUpf = setInterval(() => $('#upf-auto-ref').checked && !document.hidden && carregaUpf(), 5000); }
   if (nom === 'estat') { carregaEstat(); timerEstat = setInterval(carregaEstat, 5000); }
   if (nom === 'parametres') carregaParametres();
-  if (nom === 'logs') { carregaFonts().then(carregaLogs); timerLogs = setInterval(() => $('#log-auto').checked && carregaLogs(), 3000); }
+  if (nom === 'logs') { carregaFonts().then(() => { aplicaLogPref(); carregaLogs(); }); timerLogs = setInterval(() => $('#log-auto').checked && carregaLogs(), 3000); }
   if (nom === 'historial') carregaHistorial();
   if (nom === 'gnbs') { carregaGnbs(); timerGnb = setInterval(() => $('#gnb-auto').checked && carregaGnbs(), 10000); }
   if (nom === 'subs') carregaSubs();
@@ -129,6 +147,18 @@ function tab(nom) {
   }
 }
 document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => tab(b.dataset.tab)));
+let LOG_PREF = null;          // obrir Registres amb un contenidor ja triat (des d'Estat)
+function aplicaLogPref() {
+  if (!LOG_PREF) return;
+  const s = $('#log-font');
+  if ([...s.options].some((o) => o.value === `c:${LOG_PREF.c}`)) s.value = `c:${LOG_PREF.c}`;
+  LOG_PREF = null;
+}
+function veuRegistre(t, c) {
+  $('#log-desti').value = t;
+  LOG_PREF = { c };
+  tab('logs');
+}
 
 // ------------------------------------------------------------ estat
 // Docker dona les hores en UTC: es mostren en l'hora local del navegador
@@ -144,6 +174,7 @@ function estatClasse(c) {
 }
 
 let EQUIPS_N = 0, estatTick = 0;
+const ROLS = { core: 'Core', radio: 'Ràdio', upf: 'UPF' };
 async function pintaEquips(forca) {
   const box = $('#estat-equips');
   let r;
@@ -153,19 +184,27 @@ async function pintaEquips(forca) {
   const btn = el('button', { type: 'button', disabled: ME.rol !== 'admin' || ds.en_curs }, ds.en_curs ? 'Cercant…' : 'Actualitza');
   btn.addEventListener('click', async () => { btn.disabled = true; btn.textContent = 'Cercant…'; await pintaEquips(true); });
   const quanD = ds.darrera ? new Date(ds.darrera * 1000).toLocaleTimeString() : 'encara no';
-  const titolEq = (e) => e.enllac
-    ? `${e.rol === 'upf' ? 'El PC del UPF' : 'La ràdio'} truca al core amb el seu certificat de la CA (ara des de ${e.ip || '?'}${e.des_de ? ', connectat des de ' + new Date(e.des_de).toLocaleString() : ''})`
-    : e.descobert ? 'Trobat per la cerca a la xarxa: certificat de la CA del panell vàlid per a aquesta IP' : 'Definit a la configuració del panell';
+  const com = (e) => e.enllac ? (e.rol === 'upf' ? 'truca al core (UPF)' : 'truca al core') : e.descobert ? 'trobat a la xarxa' : 'configuració del panell';
   const errs = Object.entries(en.errors || {});
-  const notes = [el('p', { class: 'nota' }, 'Les ràdios es connecten soles al core (port 9544) amb el certificat del codi d\'emparellament: no cal saber-ne la IP. Ràdio nova: al core, sudo emparella-radio <nom>. PC amb UPF: sudo emparella-upf <nom>.')];
-  if (errs.length) notes.push(el('p', { class: 'error' }, errs.map(([t, m]) => `No puc preguntar a ${ME.titols[t] || t} quines ràdios té: ${m}`).join(' · ')));
-  if (ds.actiu) notes.push(el('p', { class: 'nota' }, `També cerca agents antics a ${(ds.xarxes || []).join(', ') || '—'} (port ${ds.port || '?'}). Darrera cerca: ${quanD}.`));
-  box.replaceChildren(el('div', { class: 'card' },
+  box.replaceChildren(el('section', { class: 'card' },
     el('div', { class: 'cap-card' }, el('h2', {}, 'Equips gestionats'), btn),
-    el('div', { class: 'equips' }, r.equips.map((e) => el('span', { class: `pastilla ${e.descobert ? 'ok' : ''}`, title: titolEq(e) },
-      `${e.titol}${e.enllac ? (e.rol === 'upf' ? ' · connectat al core' : ' · connectada al core') : e.descobert ? ' · descobert' : ''}`))),
-    ...notes));
+    el('div', { class: 'taula-scroll' }, el('table', { class: 'taula-neta' },
+      el('thead', {}, el('tr', {}, ['Equip', 'Tipus', 'Connexió', 'IP', 'Des de'].map((h) => el('th', {}, h)))),
+      el('tbody', {}, r.equips.map((e) => el('tr', {},
+        el('td', {}, el('b', {}, e.titol)), el('td', {}, ROLS[e.rol] || e.rol), el('td', {}, com(e)),
+        el('td', { class: 'mono' }, e.ip || '—'), el('td', { class: 'nota' }, e.des_de ? local(e.des_de) : '—')))))),
+    errs.length ? el('p', { class: 'error' }, errs.map(([t, m]) => `No puc preguntar a ${ME.titols[t] || t} quines ràdios té: ${m}`).join(' · ')) : null));
+  info('estat', 'equips',
+    nota('Les ràdios es connecten soles al core (port 9544) amb el certificat del codi d\'emparellament: no cal saber-ne la IP. Ràdio nova: al core, sudo emparella-radio <nom>. PC amb UPF: sudo emparella-upf <nom>.'),
+    ds.actiu ? nota(`També cerca agents antics a ${(ds.xarxes || []).join(', ') || '—'} (port ${ds.port || '?'}). Darrera cerca: ${quanD}.`) : null);
   if (r.equips.length !== EQUIPS_N) { EQUIPS_N = r.equips.length; refrescaEquips(); }
+}
+
+function botoTerminal(t, c, ag) {
+  if (ME.rol !== 'admin' || !ag || !ag.terminal || !(ag.terminal_contenidors || []).includes(c.name)) return null;
+  return el('button', { type: 'button', class: 'petit', disabled: c.status !== 'running',
+    title: c.status === 'running' ? `Obre un terminal dins de ${c.name}` : 'El contenidor no està en marxa',
+    onclick: () => obreTerminal(t, c.name) }, el('span', { class: 'ic-term', 'aria-hidden': 'true' }, '>_'), ' Terminal');
 }
 
 async function carregaEstat() {
@@ -174,25 +213,35 @@ async function carregaEstat() {
   try { d = await api('GET', '/api/status'); } catch (e) { return; }
   const g = $('#estat-graella'); g.replaceChildren();
   for (const t of d.destins) {
-    const card = el('div', { class: 'card' }, el('h2', {}, ME.titols[t.desti] || t.desti));
+    const nom = ME.titols[t.desti] || t.desti;
+    const sec = el('section', { class: 'card equip' });
+    const enMarxa = t.ok ? t.contenidors.filter((x) => x.status === 'running').length : 0;
+    const cap = el('div', { class: 'cap-card' },
+      el('div', {}, el('h2', {}, punt(t.ok ? (enMarxa === t.contenidors.length ? 'ok' : 'warn') : 'error', ''), nom),
+        el('p', { class: 'subtitol' }, `${ROLS[t.rol] || t.rol}${t.ok ? ` · ${enMarxa} de ${t.contenidors.length} contenidors en marxa` : ''}`)));
+    sec.append(cap);
     if (!t.ok) {
-      card.append(el('p', { class: 'error' }, `Agent no accessible: ${t.error}`));
-    } else {
-      const m = el('table', {}, el('tbody', {}, t.metriques.map((x) =>
-        el('tr', {}, el('th', {}, x.etiqueta),
-           el('td', { class: x.obsolet ? 'warn' : (x.valor ? '' : 'nota') },
-              x.obsolet ? `contenidor aturat${x.valor ? ` (darrer: ${x.valor})` : ''}` : (x.valor ?? 'sense dades')),
-           el('td', { class: 'nota' }, local(x.quan))))));
-      const c = el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Contenidor'), el('th', {}, 'Estat'), el('th', {}, 'Des de'))),
-        el('tbody', {}, t.contenidors.map((x) => el('tr', {},
-          el('td', {}, x.name), el('td', { class: estatClasse(x) }, x.status + (x.health ? ` (${x.health})` : '')),
-          el('td', { class: 'nota' }, local(x.started_at))))));
-      card.append(m, el('h3', {}, 'Contenidors'), c);
+      sec.append(el('p', { class: 'error' }, `Agent no accessible: ${t.error}`));
+      g.append(sec); continue;
     }
-    if (ME.rol === 'admin' && t.ok && t.agent.project_actions) {
-      const out = el('pre', { hidden: true });
-      const accio = (a, txt) => el('button', { type: 'button', onclick: async (ev) => {
-        if (!confirm(`${txt}: ${ME.titols[t.desti] || t.desti}?`)) return;
+    if (t.metriques.length) {
+      sec.append(el('div', { class: 'xifres' }, t.metriques.map((x) => el('div', { class: `xifra ${x.obsolet ? 'obsolet' : ''}`,
+        title: x.quan ? `Darrera dada: ${local(x.quan)}` : null },
+        el('span', { class: `xifra-valor ${String(x.valor ?? '—').length > 10 ? 'llarg' : ''}` }, x.valor ?? '—'),
+        el('span', { class: 'xifra-etiqueta' }, x.etiqueta, x.obsolet ? ' (contenidor aturat)' : '')))));
+    }
+    const admin = ME.rol === 'admin';
+    sec.append(el('ul', { class: 'contenidors' }, t.contenidors.map((x) => el('li', {},
+      el('div', { class: 'cont-nom' }, punt(estatClasse(x), ''), el('span', { class: 'mono' }, x.name)),
+      el('div', { class: 'cont-estat' }, el('span', { class: estatClasse(x) }, x.status + (x.health ? ` (${x.health})` : '')),
+        x.started_at && !x.started_at.startsWith('0001') ? el('span', { class: 'nota' }, ` · ${local(x.started_at)}`) : null),
+      el('div', { class: 'cont-accions' },
+        el('button', { type: 'button', class: 'petit discret', title: `Registre de ${x.name}`, onclick: () => veuRegistre(t.desti, x.name) }, 'Registre'),
+        botoTerminal(t.desti, x, t.agent))))));
+    if (admin && t.agent.project_actions) {
+      const out = el('pre', { class: 'consola curta', hidden: true });
+      const accio = (a, txt) => el('button', { type: 'button', class: a === 'up' ? '' : 'perill', onclick: async (ev) => {
+        if (!confirm(`${txt}: ${nom}?`)) return;
         const b = ev.target; b.disabled = true; clearInterval(timerEstat);
         try {
           const r = await api('POST', `/api/project/${t.desti}`, { accio: a });
@@ -200,15 +249,17 @@ async function carregaEstat() {
         } catch (e) { out.hidden = false; out.textContent = e.message; }
         b.disabled = false; timerEstat = setInterval(carregaEstat, 5000);
       } }, txt);
-      const fila = el('div', { class: 'fila' });
+      const fila = el('div', { class: 'accions-cap' });
       if (t.agent.project_actions.includes('up')) fila.append(accio('up', 'Arrenca tot'));
       if (t.agent.project_actions.includes('stop')) fila.append(accio('stop', 'Atura tot'));
-      card.append(fila, out);
+      cap.append(fila);
+      sec.append(out);
     }
     if (t.pendents && t.pendents.length)
-      card.append(el('p', { class: 'warn' }, `Canvis pendents d'aplicar: ${t.pendents.join(', ')}`));
-    g.append(card);
+      sec.append(el('p', { class: 'warn' }, `Canvis desats que no s'han pogut aplicar: ${t.pendents.join(', ')}. Prova «Arrenca tot».`));
+    g.append(sec);
   }
+  info('estat', 'metriques', nota('Els indicadors surten dels registres dels contenidors (darrera línia que coincideix). Passa el ratolí per sobre d\'un número per veure\'n l\'hora.'));
 }
 
 // ------------------------------------------------------------ paràmetres
@@ -256,9 +307,8 @@ async function carregaParametres() {
   if (admin) {
     f.append(el('div', { class: 'accions' },
       el('button', { type: 'button', onclick: () => enviaPar(false) }, 'Validar'),
-      el('button', { type: 'submit', class: 'primari' }, 'Desa')));
+      el('button', { type: 'submit', class: 'primari' }, 'Desa i aplica')));
   }
-  pintaPendents(PAR.pendents);
   carregaTdd(t);
   carregaPlmn(t);
 }
@@ -513,14 +563,15 @@ async function carregaTdd(t) {
   Object.values(ins).forEach((i) => i.addEventListener('input', revalida));
   const btn = el('button', { type: 'button', class: 'primari', disabled: !admin || st.manual }, 'Desa');
   btn.addEventListener('click', async () => {
+    if (!confirm(AVIS_APLICA)) return;
     btn.disabled = true;
+    res.append(el('p', { class: 'nota' }, 'Desant i recreant el gNB…'));
     try {
       const r = await api('POST', `/api/tdd/${t}`, { activa: chk.checked, valors: chk.checked ? valors() : {} });
       pinta(r);
       estat.textContent = r.activa ? 'Patró personalitzat actiu.' : 'Desactivat: el gNB fa servir el patró TDD per defecte.';
       pastilla.className = `pastilla ${r.activa ? 'ok' : ''}`; pastilla.textContent = r.activa ? 'Activat' : 'Desactivat';
-      res.append(el('p', { class: 'ok' }, `Desat amb còpia de seguretat. Recrea el gNB (Aplicar canvis) perquè tingui efecte.`));
-      pintaPendents(r.pendents);
+      res.append(el('p', { class: 'ok' }, 'Desat amb còpia de seguretat.'), resultatAplicacio(r.aplicacio));
     } catch (e) { res.append(el('p', { class: 'error' }, e.message)); }
     btn.disabled = !admin;
   });
@@ -571,14 +622,14 @@ async function carregaPlmn(t) {
       : `Només el PLMN ${st.plmn1 || '?'}.`);
   const btn = el('button', { type: 'button', class: 'primari', disabled: !admin }, 'Desa');
   btn.addEventListener('click', async () => {
+    if (!confirm(AVIS_APLICA)) return;
     btn.disabled = true;
+    res.append(el('p', { class: 'nota' }, 'Desant i recreant els serveis…'));
     try {
       const r = await api('POST', `/api/plmn/${t}`, { activa: chk.checked, valors: chk.checked ? valors() : {} });
       pinta(r);
       res.append(el('p', { class: 'ok' }, r.canvis.length
-        ? `Desat amb còpia de seguretat de cada fitxer. Recrea ${core ? 'l\'AMF i l\'NRF' : 'el gNB'} (Aplicar canvis) perquè tingui efecte.`
-        : 'No hi havia res a canviar.'));
-      pintaPendents(r.pendents);
+        ? 'Desat amb còpia de seguretat de cada fitxer.' : 'No hi havia res a canviar.'), resultatAplicacio(r.aplicacio));
       estat.className = 'nota';
       estat.textContent = r.activa ? `PLMN principal ${st.plmn1 || '?'} + segon PLMN ${Object.values(r.valors || {}).join('')}.`
         : `Només el PLMN ${st.plmn1 || '?'}.`;
@@ -604,6 +655,17 @@ function canvis() {
   return out;
 }
 
+// Resultat de recrear els serveis afectats després de desar (abans era el botó «Aplicar canvis»)
+function resultatAplicacio(ap) {
+  if (!ap) return null;
+  if (ap.aplicat) return el('div', {}, el('p', { class: 'ok' }, `Aplicat: s'ha recreat ${ap.serveis.join(', ')}.`),
+    ap.sortida ? el('details', {}, el('summary', {}, 'Sortida de docker compose'), el('pre', { class: 'consola curta' }, ap.sortida)) : null);
+  if (!ap.serveis || !ap.serveis.length) return el('p', { class: 'nota' }, 'No calia recrear cap servei.');
+  return el('div', {}, el('p', { class: 'error' }, `Desat, però no s'ha pogut recrear ${ap.serveis.join(', ')}: ${ap.error || 'error'}. Prova «Arrenca tot» a Estat.`),
+    ap.sortida ? el('pre', { class: 'consola curta' }, ap.sortida) : null);
+}
+const AVIS_APLICA = 'En desar, els serveis afectats es recreen sols (tall breu del servei). Continuar?';
+
 // els missatges del servidor poden portar el nom intern d'un paràmetre: es mostra la seva etiqueta
 function llegible(txt) {
   let t = String(txt ?? '');
@@ -625,6 +687,7 @@ function pintaValidacio(r) {
   (r.errors || []).forEach((m) => box.append(el('p', { class: 'error' }, llegible(m))));
   (r.warnings || []).forEach((m) => box.append(el('p', { class: 'warn' }, llegible(m))));
   if (r.ok) box.append(el('p', { class: 'ok' }, r.desat ? `Desat (còpia de seguretat ${r.copia}).` : (r.missatge === 'cap canvi' ? 'No hi ha canvis.' : r.missatge || 'Valors vàlids.')));
+  if (r.aplicacio) box.append(resultatAplicacio(r.aplicacio));
   $('#par-resultat').replaceChildren(box);
 }
 
@@ -633,6 +696,8 @@ async function enviaPar(desar) {
   const ch = canvis();
   document.querySelectorAll('#form-par .camp-error').forEach((s) => (s.textContent = ''));
   if (!Object.keys(ch).length) { pintaValidacio({ ok: true, missatge: 'No has canviat res.' }); return; }
+  if (desar && !confirm(AVIS_APLICA)) return;
+  if (desar) $('#par-resultat').replaceChildren(el('p', { class: 'nota' }, 'Desant i recreant els serveis afectats…'));
   try {
     const r = await api('POST', desar ? `/api/env/${t}` : `/api/validate/${t}`, { canvis: ch });
     pintaValidacio(r);
@@ -642,35 +707,6 @@ async function enviaPar(desar) {
 
 $('#form-par').addEventListener('submit', (ev) => { ev.preventDefault(); enviaPar(true); });
 $('#par-desti').addEventListener('change', carregaParametres);
-
-function pintaPendents(p) {
-  const box = $('#par-pendents'); box.replaceChildren();
-  if (ME.rol !== 'admin') return;
-  const t = $('#par-desti').value;
-  const caixa = el('div', { class: 'caixa' }, el('h3', {}, 'Aplicar canvis (recrear serveis)'));
-  if (!p || !p.length)
-    caixa.append(el('p', { class: 'nota' }, 'Cap servei pendent de recrear. Si cal, tria\'ls a mà.'));
-  const disponibles = (PAR && PAR.serveis_agent) || [];
-  const llista = [...new Set([...(p || []), ...disponibles])];
-  const checks = llista.map((s) => el('label', { class: 'check' },
-    el('input', { type: 'checkbox', value: s, checked: (p || []).includes(s) }), s));
-  caixa.append(el('div', { class: 'fila' }, checks));
-  const btn = el('button', { class: 'primari', type: 'button' }, 'Aplicar');
-  const out = el('pre', { hidden: true });
-  btn.addEventListener('click', async () => {
-    const svcs = checks.map((l) => l.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
-    if (!svcs.length) return;
-    btn.disabled = true; btn.textContent = 'Aplicant…';
-    try {
-      const r = await api('POST', `/api/apply/${t}`, { serveis: svcs });
-      out.hidden = false; out.textContent = (r.ok ? 'OK\n' : `Error (rc=${r.rc})\n`) + (r.output || '');
-      PAR.pendents = r.pendents;
-    } catch (e) { out.hidden = false; out.textContent = e.message; }
-    btn.disabled = false; btn.textContent = 'Aplicar';
-  });
-  caixa.append(btn, out);
-  box.append(caixa);
-}
 
 // ------------------------------------------------------------ logs
 async function carregaFonts() {
@@ -756,7 +792,6 @@ function fitxaUE(u) {
     ['Model', dsp.model ? `${dsp.model}${dsp.model_font === 'User-Agent' ? ' (pel trànsit)' : ''}` : (dsp.tac ? `TAC ${dsp.tac} (afegeix-lo a tac.csv)` : null),
       dsp.model_font === 'User-Agent' ? 'Tret del User-Agent HTTP o SIP (REGISTER d\'IMS) del mòbil; el nom comercial ve de config/models.csv' : (dsp.model_font === 'TAC' ? `Del TAC ${dsp.tac} de l'IMEI${dsp.tac_font === 'tac.csv' ? ' (config/tac.csv)' : ' (base de dades MoazEb/tac-database)'}${dsp.model_detall ? ': ' + dsp.model_detall : ''}` : '')],
     ['Sistema', dsp.so],
-    ['MAC', 'no en té', 'Un mòbil 5G no fa servir Ethernet/Wi-Fi cap al core: la sessió PDU és IP pura i no hi viatja cap MAC. Les MAC de les captures són del gNB i del core. L\'identificador de maquinari equivalent és l\'IMEI.'],
     ['5G-TMSI', u.tmsi ? `${u.tmsi} (${hexDec(u.tmsi)})` : null, u.tmsis && u.tmsis.length > 1 ? `Anteriors: ${u.tmsis.slice(0, -1).join(', ')}` : ''],
     ['Xifrat NAS', dsp.ea ? (dsp.nas_xifrat ? `sí (${dsp.ea})` : `no (${dsp.ea})`) : null],
   ]);
@@ -1332,6 +1367,7 @@ function pintaSubs() {
   (VOIP?.abonats || []).forEach((v) => (veu[v.imsi] = v.msisdn));
   const ll = SUBS.filter((s) => !q || s.imsi.includes(q) || s.msisdn.some((m) => m.includes(q)) || (veu[s.imsi] || '').includes(q));
   if (!ll.length) { box.replaceChildren(el('p', { class: 'nota' }, SUBS.length ? 'Cap coincidència.' : 'No hi ha cap abonat.')); return; }
+  info('subs', 'claus', nota('Les claus K i OPc no es mostren si no les demanes. En editar, deixa-les en blanc per conservar-les. Els canvis s\'apliquen al següent registre del mòbil.'));
   box.replaceChildren(el('p', { class: 'resum' }, `${ll.length} de ${SUBS.length} abonats`),
     el('table', { class: 'subs' },
       el('thead', {}, el('tr', {}, ['IMSI', 'Números', 'Slices i DNN', 'AMBR UE', 'Claus', 'VoIP', ''].map((h) => el('th', {}, h)))),
@@ -1390,10 +1426,10 @@ function pintaVoip() {
           catch (e) { alert(e.message); }
         } }, 'Treu VoIP')));
   });
-  box.replaceChildren(el('div', { class: 'card' },
+  info('subs', 'numeros', nota(`Números de telèfon: domini IMS ${inf.domini}. Un abonat amb número de telèfon queda donat d'alta per trucar: `,
+    'en desar-lo a la llista d\'abonats es configura sol. També pots assignar-ne un a «Números de telèfon».'));
+  box.replaceChildren(el('section', { class: 'card' },
     el('h2', {}, 'Números de telèfon'),
-    el('p', { class: 'nota' }, `Domini IMS ${inf.domini}. Un abonat amb número de telèfon queda donat d'alta per trucar: `,
-      'en desar-lo a la llista d\'abonats es configura sol. També pots assignar-ne un aquí.'),
     form, msg, el('div', { id: 'voip-msg' }),
     files.length ? el('table', { class: 'subs' },
       el('thead', {}, el('tr', {}, ['IMSI', 'Número', 'Estat', 'Últim registre IMS', ''].map((h) => el('th', {}, h)))),
@@ -1411,39 +1447,52 @@ function pintaVoipDep(t) {
   if (d.error) { box.replaceChildren(el('p', { class: 'nota' }, `Servei VoIP: ${d.error}`)); return; }
   const f = d.feina || {};
   const admin = ME.rol === 'admin';
-  const possible = d.compose_existeix && !(d.carpetes_falten || []).length;
-  const chk = el('input', { type: 'checkbox', role: 'switch', checked: f.en_curs ? f.accio === 'activa' : (d.activa || d.parcial),
-    disabled: !admin || f.en_curs || (!possible && !d.activa && !d.parcial) });
-  chk.addEventListener('change', async () => {
-    const accio = chk.checked ? 'activa' : 'desactiva';
-    if (accio === 'desactiva' && !confirm('Aturar el servei VoIP? Les trucades deixaran de funcionar; els abonats i els números es conserven.')) { chk.checked = true; return; }
-    if (accio === 'activa' && !confirm('Activar el servei VoIP? Es desplegaran els contenidors IMS (pot trigar uns minuts si cal baixar imatges). El core 5G no s\'atura.')) { chk.checked = false; return; }
-    chk.disabled = true;
+  const primera = (d.imatges_falten || []).length > 0;
+  const activa = async (accio) => {
+    if (accio === 'desactiva' && !confirm('Aturar el servei VoIP? Les trucades deixaran de funcionar; els abonats i els números es conserven.')) return false;
+    if (accio === 'activa' && !confirm('Activar el servei VoIP?\n\nEs baixarà la darrera versió dels fitxers IMS del repositori de Supreeth (docker_open5gs) i se sobreescriuran els del core (amb còpia de seguretat). El core 5G no s\'atura.' +
+      (primera ? '\n\nÉs la primera vegada: cal baixar i compilar imatges. Pot trigar una bona estona (10-40 minuts): espera i no tanquis el panell.' : ''))) return false;
     VOIPDEP_MSG = null;
     try { await api('POST', `/api/voipdeploy/${t}`, { accio }); } catch (e) { VOIPDEP_MSG = e.message; }
     seguimentVoip(t);
+    return true;
+  };
+  const chk = el('input', { type: 'checkbox', role: 'switch', checked: f.en_curs ? f.accio === 'activa' : (d.activa || d.parcial),
+    disabled: !admin || f.en_curs });
+  chk.addEventListener('change', async () => {
+    chk.disabled = true;
+    if (!await activa(chk.checked ? 'activa' : 'desactiva')) { chk.checked = !chk.checked; chk.disabled = false; }
   });
   const msg = VOIPDEP_MSG;
   const estatTxt = f.en_curs ? (f.accio === 'activa' ? 'Activant…' : 'Aturant…') : d.activa ? 'Activat' : d.parcial ? 'Incomplet' : 'Desactivat';
-  const pastilla = el('span', { class: `pastilla ${f.en_curs ? 'warn' : d.activa ? 'ok' : d.parcial ? 'warn' : ''}` }, estatTxt);
-  const conts = el('div', { class: 'equips' }, Object.entries(d.contenidors || {}).map(([c, st]) =>
-    el('span', { class: `pastilla ${st === 'running' ? 'ok' : st === 'absent' ? '' : 'error'}`, title: st }, `${NOMS_IMS[c] || c}`)));
-  const avisos = [];
-  if (!d.compose_existeix) avisos.push(`Aquesta instal·lació del core no inclou la definició IMS (${d.compose_file}): cal la versió del core amb VoIP.`);
-  if ((d.carpetes_falten || []).length) avisos.push(`Falten carpetes de configuració IMS: ${d.carpetes_falten.join(', ')}.`);
-  const log = (f.log || []).length ? el('pre', { class: 'registre' }, f.log.join('\n')) : null;
+  const conts = el('ul', { class: 'llista-estats' }, Object.entries(d.contenidors || {}).map(([c, st]) =>
+    el('li', {}, punt(st === 'running' ? 'ok' : st === 'absent' ? '' : 'error', NOMS_IMS[c] || c, st))));
+  const log = (f.log || []).length ? el('pre', { class: 'consola curta' }, f.log.join('\n')) : null;
   if (log) setTimeout(() => (log.scrollTop = log.scrollHeight), 0);
-  box.replaceChildren(el('div', { class: 'card' },
-    el('div', { class: 'cap-card' }, el('h2', {}, 'Servei de telefonia (VoIP / IMS)'), pastilla),
-    el('p', { class: 'nota' }, 'Desplega Kamailio (P/I/S-CSCF), PyHSS, MySQL, DNS i RTPengine al costat del core 5G, sense aturar-lo. ',
-      'En activar-lo, tots els abonats que tenen número de telèfon queden donats d\'alta per trucar.'),
-    el('label', { class: 'interruptor' }, chk, 'Activat'),
-    avisos.length ? el('ul', { class: 'avisos' }, avisos.map((a) => el('li', { class: 'warn' }, a))) : null,
-    msg ? el('p', { class: 'error' }, msg) : null,
-    el('h3', {}, 'Components'), conts,
-    f.inici ? el('p', { class: f.en_curs ? 'nota' : f.ok ? 'ok' : 'error' }, f.en_curs ? `En curs des de ${local(f.inici)}`
-      : `Darrera operació (${f.accio === 'activa' ? 'activar' : 'aturar'}): ${f.ok ? 'correcta' : 'amb errors'} · ${local(f.fi)}`) : null,
+  let avis = null;
+  if (f.en_curs && f.accio === 'activa') {
+    const min = f.inici ? Math.max(0, Math.round((Date.now() - new Date(f.inici)) / 60000)) : 0;
+    avis = el('div', { class: 'avis-llarg', role: 'status' }, el('span', { class: 'giravolt', 'aria-hidden': 'true' }),
+      el('div', {}, el('b', {}, `Desplegant la VoIP (${min} min)…`),
+        el('p', {}, primera ? 'Primera vegada: s\'estan baixant i compilant imatges. Pot trigar 10-40 minuts. Espera un moment, el registre de sota mostra el progrés.'
+          : 'Baixant els fitxers de Supreeth i arrencant els contenidors. Uns minuts.')));
+  } else if (!d.activa && primera && admin) {
+    avis = el('p', { class: 'warn' }, 'La primera activació baixa i compila imatges (Kamailio, PyHSS, MySQL, DNS, RTPengine): pot trigar 10-40 minuts.');
+  }
+  box.replaceChildren(el('section', { class: 'card' },
+    el('div', { class: 'cap-card' }, el('h2', {}, 'Servei de telefonia (VoIP / IMS)'),
+      el('label', { class: 'interruptor' }, chk, estatTxt)),
+    avis, msg ? el('p', { class: 'error' }, msg) : null,
+    conts,
+    admin && d.activa && !f.en_curs ? el('div', { class: 'fila' }, el('button', { type: 'button',
+      title: 'Torna a baixar la darrera versió de Supreeth, sobreescriu els fitxers IMS i recrea els contenidors',
+      onclick: () => activa('activa') }, 'Torna a baixar de Supreeth i aplica')) : null,
+    f.inici && !f.en_curs ? el('p', { class: f.ok ? 'ok' : 'error' },
+      `Darrera operació (${f.accio === 'activa' ? 'activar' : 'aturar'}): ${f.ok ? 'correcta' : 'amb errors'} · ${local(f.fi)}`) : null,
     log ? el('details', { open: f.en_curs || f.ok === false }, el('summary', {}, 'Registre de l\'operació'), log) : null));
+  info('subs', 'voip', nota(`Servei de telefonia: desplega Kamailio (P/I/S-CSCF), PyHSS, MySQL, DNS i RTPengine al costat del core 5G, sense aturar-lo. `,
+    `En activar-lo es baixen sempre els fitxers IMS de ${d.font || 'github.com/herlesupreeth/docker_open5gs'} i se sobreescriuen els del core (la còpia queda a /var/lib/agent5g/backups). `,
+    'Tots els abonats que tenen número de telèfon queden donats d\'alta per trucar.'));
 }
 async function carregaVoipDep(t) {
   try { VOIPDEP = await api('GET', `/api/voipdeploy/${t}`); } catch (e) { VOIPDEP = { error: e.message }; }
@@ -1522,8 +1571,13 @@ async function carregaHistorial() {
     for (const n of b.backups) {
       const li = el('li', {}, n, ' ');
       if (ME.rol === 'admin') li.append(el('button', { type: 'button', onclick: async () => {
-        if (!confirm(`Restaurar ${n}? Es farà una còpia de l'actual i quedarà pendent d'aplicar.`)) return;
-        try { await api('POST', `/api/restore/${t}`, { nom: n }); carregaHistorial(); } catch (e) { alert(e.message); }
+        if (!confirm(`Restaurar ${n}? Es farà una còpia de l'actual i es recrearan els serveis afectats.`)) return;
+        try {
+          const r = await api('POST', `/api/restore/${t}`, { nom: n });
+          const ap = r.aplicacio || {};
+          alert(ap.aplicat ? `Restaurat i aplicat (${ap.serveis.join(', ')}).` : `Restaurat. ${ap.error ? 'No s\'ha pogut aplicar: ' + ap.error : ''}`);
+          carregaHistorial();
+        } catch (e) { alert(e.message); }
       } }, 'Restaurar'));
       ul.append(li);
     }
@@ -1738,6 +1792,7 @@ async function carregaStreaming() {
       cards.push(card); continue;
     }
     const viu = x.estat === 'running';
+    if (!viu) info('streaming', `publica-${l.desti}`);
     card.append(el('div', { class: 'cap-card' }, el('h2', {}, l.titol),
       el('span', { class: `pastilla ${viu ? 'ok' : x.estat === 'absent' ? '' : 'error'}` }, viu ? 'en marxa' : x.estat === 'absent' ? 'aturat' : x.estat)));
     card.append(kv([
@@ -1752,17 +1807,16 @@ async function carregaStreaming() {
     if (viu) {
       const ipMob = x.upf_local && x.ip_interna ? x.ip_interna : x.ip_host;
       card.append(el('h3', {}, 'Càmeres'));
-      if (!x.camins.length) card.append(el('p', { class: 'nota' }, 'Cap càmera emetent. Publica amb una de les adreces de sota (el nom del final, p. ex. cam1, és el de la càmera).'));
+      if (!x.camins.length) card.append(el('p', { class: 'nota' }, 'Cap càmera emetent. Les adreces per publicar-ne són al final de la pàgina (el nom del final, p. ex. cam1, és el de la càmera).'));
       else card.append(el('div', { class: 'taula-scroll' }, el('table', {},
         el('thead', {}, el('tr', {}, ...['Càmera', 'Vídeo', 'Protocol', 'Origen', 'Taxa', 'Paquets perduts', 'Temps', 'Mirant', ''].map((h) => el('th', {}, h)))),
         el('tbody', {}, x.camins.map((c) => filaCamera(l.desti, c))))));
-      const det = el('details', { open: !x.camins.length }, el('summary', {}, 'Com publicar una càmera'),
+      info('streaming', `publica-${l.desti}`, el('h3', {}, `Com publicar una càmera a ${l.titol}`),
         el('p', { class: 'nota' }, `Des d'un mòbil connectat al 5G: ${x.upf_local ? `${x.ip_interna} (dins la xarxa del UPF, el camí més curt) o ` : ''}${x.ip_host || 'la IP del PC'} (la IP del PC, també des de la LAN).`),
         el('table', {}, el('tbody', {}, strUrls(ipMob, 'cam1').map(([k, u]) => el('tr', {}, el('th', {}, k), el('td', {}, copiable(u)))))),
         el('p', { class: 'nota' }, 'Mòbil Android: una app que emeti (p. ex. Larix Broadcaster) amb l\'adreça SRT o RTSP. SRT aguanta millor les pèrdues de la ràdio.'),
         el('p', { class: 'nota' }, 'Càmera simulada (un PC darrere d\'un router 5G, o un UE d\'UERANSIM): imatge de prova amb l\'hora sobreimpresa, per mesurar el retard:'),
         copiable(ordreCamera(ipMob)));
-      card.append(det);
     }
     cards.push(card);
   }
@@ -1833,5 +1887,242 @@ async function obreVisor(t, cami) {
     ]));
   }, 1000);
 }
+
+// ------------------------------------------------------------ terminal dins d'un contenidor
+// xterm.js (fitxers locals, es carreguen la primera vegada). L'agent fa docker exec -it amb un
+// pseudoterminal; aquí s'envia el que tecleges i es llegeix el que surt amb peticions curtes.
+let XTERM = null;
+function carregaScript(src) {
+  return new Promise((res, rej) => document.head.append(el('script', { src, onload: res, onerror: () => rej(new Error(`no s'ha pogut carregar ${src}`)) })));
+}
+async function xterm() {
+  if (!XTERM) {
+    document.head.append(el('link', { rel: 'stylesheet', href: '/static/xterm.css' }));
+    XTERM = carregaScript('/static/xterm.js').then(() => carregaScript('/static/addon-fit.js'));
+  }
+  return XTERM;
+}
+const b64 = (txt) => { const b = new TextEncoder().encode(txt); let x = ''; for (const c of b) x += String.fromCharCode(c); return btoa(x); };
+const deB64 = (txt) => { const x = atob(txt || ''); const b = new Uint8Array(x.length); for (let i = 0; i < x.length; i++) b[i] = x.charCodeAt(i); return b; };
+let TERM = null;
+function tancaTerminal() {
+  if (!TERM) return;
+  const T = TERM; TERM = null;
+  T.obert = false;
+  if (T.id) api('POST', `/api/terminal/${T.t}`, { accio: 'tanca', id: T.id }).catch(() => {});
+  try { T.ro.disconnect(); T.term.dispose(); } catch (_) { /* res */ }
+  if (T.dlg.open) T.dlg.close();
+  T.dlg.remove();
+}
+async function obreTerminal(t, contenidor, ajuda) {
+  tancaTerminal();
+  const estat = el('span', { class: 'nota' }, 'Connectant…');
+  const cos = el('div', { class: 'terminal-cos' });
+  const dlg = el('dialog', { class: 'dlg-grafs dlg-terminal', onclose: tancaTerminal },
+    el('div', { class: 'dlg-cap' },
+      el('div', {}, el('h2', {}, `Terminal · ${contenidor}`), el('p', { class: 'subtitol' }, `${ME.titols[t] || t} · `, estat)),
+      el('button', { type: 'button', onclick: () => dlg.close() }, 'Tanca')),
+    el('div', { class: 'dlg-cos' }, cos, ajuda ? el('p', { class: 'nota' }, ajuda) : null));
+  dlg.addEventListener('cancel', (ev) => ev.preventDefault());   // Esc és per al terminal (vim, less...)
+  document.body.append(dlg); dlg.showModal();
+  try { await xterm(); } catch (e) { estat.textContent = e.message; estat.className = 'error'; return; }
+  const css = getComputedStyle(document.documentElement);
+  const term = new window.Terminal({ cursorBlink: true, convertEol: false, scrollback: 5000, fontSize: 13,
+    fontFamily: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
+    theme: { background: css.getPropertyValue('--term-fons').trim() || '#111', foreground: css.getPropertyValue('--term-text').trim() || '#eee' } });
+  const fit = new window.FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(cos);
+  fit.fit();
+  const T = { t, dlg, term, fit, id: null, obert: true, pendent: '', enviant: false, mida: true, ro: null };
+  TERM = T;
+  T.ro = new ResizeObserver(() => { try { fit.fit(); T.mida = true; } catch (_) { /* res */ } });
+  T.ro.observe(cos);
+  const cosPeticio = (extra) => {
+    const c = { id: T.id, ...extra };
+    if (T.mida) { c.files = term.rows; c.columnes = term.cols; T.mida = false; }
+    return c;
+  };
+  const rep = (x) => {
+    if (x.sortida) term.write(deB64(x.sortida));
+    if (!x.viu && T.obert) {
+      T.obert = false; estat.textContent = 'Sessió tancada'; estat.className = 'warn';
+      term.write('\r\n\x1b[2m[sessió tancada: tanca la finestra o torna a obrir el terminal]\x1b[0m\r\n');
+    }
+  };
+  try {
+    const r = await api('POST', `/api/terminal/${t}`, { accio: 'obre', contenidor, files: term.rows, columnes: term.cols });
+    T.id = r.id; T.mida = false;
+  } catch (e) { estat.textContent = e.message; estat.className = 'error'; return; }
+  if (TERM !== T) { api('POST', `/api/terminal/${t}`, { accio: 'tanca', id: T.id }).catch(() => {}); return; }
+  estat.textContent = 'Connectat'; estat.className = 'ok';
+  term.focus();
+  const envia = async () => {
+    if (T.enviant || !T.pendent || !T.obert) return;
+    T.enviant = true;
+    const d = T.pendent; T.pendent = '';
+    try { rep(await api('POST', `/api/terminal/${t}`, { accio: 'io', ...cosPeticio({ entrada: b64(d), espera: 0 }) })); }
+    catch (e) { estat.textContent = e.message; estat.className = 'error'; }
+    T.enviant = false;
+    if (T.pendent) envia();
+  };
+  term.onData((d) => { T.pendent += d; envia(); });
+  // lectura contínua: cada petició espera fins a 1 s que surti alguna cosa
+  let errors = 0;
+  while (T.obert && TERM === T) {
+    try {
+      rep(await api('POST', `/api/terminal/${t}`, { accio: 'io', ...cosPeticio({ espera: 1 }) }));
+      errors = 0;
+    } catch (e) {
+      if (++errors >= 3) { estat.textContent = e.message; estat.className = 'error'; break; }
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  }
+}
+
+// ------------------------------------------------------------ UERANSIM (gNB i mòbils simulats al core)
+let UER = null, UER_MSG = null;
+const UER_CAMPS = [
+  ['Xarxa', [
+    ['xarxa', 'On es connecten', { enum: [['core', 'xarxa Docker del core'], ['host', 'xarxa del PC (host)']] }],
+    ['amf_ip', 'IP de l\'AMF', { title: 'On és l\'AMF. Per defecte, el contenidor amf d\'aquest core. Pot ser una altra IP o 127.0.0.1 (amb la xarxa del PC).' }],
+    ['amf_port', 'Port de l\'AMF (SCTP)', { tipus: 'number', min: 1, max: 65535 }],
+    ['gnb_ip', 'IP de la gNB', { title: 'NGAP i GTP-U de la gNB simulada. Amb la xarxa del core, una IP lliure de la seva subxarxa.' }],
+    ['ue_ip', 'IP del contenidor dels mòbils', { title: 'Només amb la xarxa del core: la IP del contenidor (no la del mòbil dins del 5G, que la dona l\'SMF).' }],
+  ]],
+  ['Cel·la', [
+    ['mcc', 'MCC'], ['mnc', 'MNC'], ['tac', 'TAC', { tipus: 'number', min: 0, max: 16777215 }],
+    ['nci', 'NCI (identitat de cel·la)', { title: 'NR Cell Identity en hexadecimal (36 bits). El gNB-ID són els primers bits (idLength).' }],
+    ['id_length', 'Bits del gNB-ID', { tipus: 'number', min: 22, max: 32 }],
+    ['sst', 'Slice (SST)', { tipus: 'number', min: 1, max: 255 }], ['sd', 'SD (opcional)', { placeholder: '000001' }],
+    ['dnn', 'DNN / APN'],
+  ]],
+  ['Mòbils', [
+    ['imsi', 'IMSI del primer mòbil'], ['n_ues', 'Nombre de mòbils', { tipus: 'number', min: 1, max: 20 }],
+    ['k', 'K', { mono: true }], ['opc', 'OPc', { mono: true }], ['amf', 'AMF (autenticació)'], ['imei', 'IMEI'],
+    ['alta_abonat', 'Dona d\'alta els abonats que falten', { tipus: 'checkbox' }],
+  ]],
+];
+function formUer(t, d) {
+  const admin = ME.rol === 'admin';
+  const c = d.config;
+  const ins = {};
+  const grups = UER_CAMPS.map(([titol, camps]) => el('fieldset', { class: 'grup-camps' }, el('legend', {}, titol),
+    camps.map(([k, txt, o = {}]) => {
+      let i;
+      if (o.enum) i = el('select', { name: k }, o.enum.map(([v, et]) => el('option', { value: v, selected: c[k] === v }, et)));
+      else if (o.tipus === 'checkbox') i = el('input', { type: 'checkbox', role: 'switch', name: k, checked: !!c[k] });
+      else i = el('input', { name: k, value: c[k] ?? '', type: o.tipus || 'text', min: o.min, max: o.max, placeholder: o.placeholder || null,
+        class: o.mono ? 'mono' : null, spellcheck: 'false', autocomplete: 'off' });
+      i.disabled = !admin;
+      ins[k] = i;
+      const def = d.defecte[k];
+      return o.tipus === 'checkbox' ? el('label', { class: 'interruptor ample' }, i, txt)
+        : el('label', { title: o.title || null }, txt, i, def !== undefined && String(def) !== String(c[k]) && o.tipus !== 'checkbox'
+          ? el('span', { class: 'nota' }, `per defecte ${def}`) : null);
+    })));
+  const valors = () => Object.fromEntries(Object.entries(ins).map(([k, i]) => [k, i.type === 'checkbox' ? i.checked
+    : i.type === 'number' ? Number(i.value) : i.value.trim()]));
+  const sincro = () => {
+    const host = ins.xarxa.value === 'host';
+    ins.ue_ip.closest('label').hidden = host;
+  };
+  ins.xarxa.addEventListener('change', sincro);
+  sincro();
+  const res = el('div');
+  const accio = async (acc) => {
+    if (acc === 'arrenca' && !d.imatge && !confirm('La primera vegada cal baixar la imatge de UERANSIM (uns 150 MB) o, si no es pot, compilar-la (5-20 minuts). Continuar?')) return;
+    res.replaceChildren(el('p', { class: 'nota' }, acc === 'desa' ? 'Desant…' : 'Començant…'));
+    try {
+      await api('POST', `/api/ueransim/${t}`, { accio: acc, config: valors() });
+      res.replaceChildren(el('p', { class: 'ok' }, acc === 'desa' ? 'Desat. S\'aplica en tornar-lo a arrencar.' : 'En marxa: segueix el progrés a dalt.'));
+      UER_MSG = null;
+      carregaUer();
+    } catch (e) { res.replaceChildren(el('p', { class: 'error' }, e.message)); }
+  };
+  const form = el('form', { class: 'form-uer', onsubmit: (ev) => { ev.preventDefault(); accio('arrenca'); } }, grups, res,
+    admin ? el('div', { class: 'fila' },
+      el('button', { type: 'submit', class: 'primari' }, d.contenidors.ueransim_gnb === 'running' ? 'Desa i reinicia' : 'Desa i arrenca'),
+      el('button', { type: 'button', onclick: () => accio('desa') }, 'Només desa'),
+      el('button', { type: 'button', class: 'discret', onclick: () => {
+        for (const [k, i] of Object.entries(ins)) { if (i.type === 'checkbox') i.checked = !!d.defecte[k]; else i.value = d.defecte[k] ?? ''; }
+        sincro();
+      } }, 'Valors per defecte')) : null);
+  return el('section', { class: 'card' }, el('h2', {}, 'Paràmetres'), form);
+}
+function pintaUer(t) {
+  const d = UER, box = $('#uer-estat');
+  if (!d) return;
+  if (d.error) { box.replaceChildren(el('section', { class: 'card' }, el('p', { class: 'error' }, d.error))); $('#uer-form').replaceChildren(); return; }
+  const f = d.feina || {};
+  const admin = ME.rol === 'admin';
+  const cg = d.contenidors.ueransim_gnb, cu = d.contenidors.ueransim_ue;
+  const nom = (st) => (st === 'running' ? 'en marxa' : st === 'absent' ? 'aturat' : st);
+  const cls = (st) => (st === 'running' ? 'ok' : st === 'absent' ? '' : 'error');
+  const ajudaUE = `Prova el 5G: ping -I uesimtun0 8.8.8.8 · nr-cli imsi-${d.imsis[0]} -e status · nr-cli --dump`;
+  const ajudaGNB = 'nr-cli --dump (nom de la gNB) · nr-cli <nom> -e ue-list · nr-cli <nom> -e amf-list';
+  const files = [
+    ['gNB simulada', cg, d.config.gnb_ip, admin && cg === 'running' ? el('button', { type: 'button', class: 'petit', onclick: () => obreTerminal(t, 'ueransim_gnb', ajudaGNB) }, '>_ Terminal') : null],
+    [`Mòbils (${d.config.n_ues})`, cu, d.config.xarxa === 'core' ? d.config.ue_ip : 'xarxa del PC',
+      admin && cu === 'running' ? el('button', { type: 'button', class: 'petit', onclick: () => obreTerminal(t, 'ueransim_ue', ajudaUE) }, '>_ Terminal') : null],
+  ];
+  const enMarxa = cg === 'running' || cu === 'running';
+  let progres = null;
+  if (f.en_curs) {
+    progres = el('div', { class: 'avis-llarg', role: 'status' }, el('span', { class: 'giravolt', 'aria-hidden': 'true' }),
+      el('div', {}, el('b', {}, f.accio === 'arrenca' ? 'Arrencant UERANSIM…' : 'Aturant…'),
+        el('p', {}, !d.imatge && f.accio === 'arrenca' ? 'Primera vegada: baixant (o compilant) la imatge. Pot trigar uns minuts, espera un moment.' : 'Uns segons.')));
+  }
+  const log = (f.log || []).length ? el('pre', { class: 'consola curta' }, f.log.join('\n')) : null;
+  if (log) setTimeout(() => (log.scrollTop = log.scrollHeight), 0);
+  box.replaceChildren(el('section', { class: 'card' },
+    el('div', { class: 'cap-card' }, el('h2', {}, punt(enMarxa ? (cg === 'running' && cu === 'running' ? 'ok' : 'warn') : '', ''), 'Estat'),
+      admin ? el('div', { class: 'accions-cap' },
+        el('button', { type: 'button', class: 'perill', disabled: f.en_curs || !enMarxa, onclick: async () => {
+          if (!confirm('Aturar la gNB i els mòbils simulats?')) return;
+          try { await api('POST', `/api/ueransim/${t}`, { accio: 'atura' }); } catch (e) { UER_MSG = e.message; }
+          carregaUer();
+        } }, 'Atura')) : null),
+    progres, UER_MSG ? el('p', { class: 'error' }, UER_MSG) : null,
+    el('div', { class: 'taula-scroll' }, el('table', { class: 'taula-neta' },
+      el('thead', {}, el('tr', {}, ['', 'Estat', 'IP', ''].map((h) => el('th', {}, h)))),
+      el('tbody', {}, files.map(([n, st, ip, b]) => el('tr', {}, el('td', {}, el('b', {}, n)), el('td', {}, punt(cls(st), nom(st))),
+        el('td', { class: 'mono' }, ip || '—'), el('td', { class: 'accions' }, b)))))),
+    d.tuns.length ? el('div', { class: 'xifres' }, d.tuns.map((x) => el('div', { class: 'xifra' },
+      el('span', { class: 'xifra-valor mono' }, x.ip), el('span', { class: 'xifra-etiqueta' }, `${x.interficie} · IP del mòbil al 5G`)))) : null,
+    !d.imatge ? el('p', { class: 'warn' }, 'La imatge de UERANSIM encara no és en aquest PC: la primera arrencada la baixa (~150 MB) o la compila (5-20 minuts).') : null,
+    f.inici && !f.en_curs ? el('p', { class: f.ok ? 'ok' : 'error' }, `Darrera operació: ${f.ok ? 'correcta' : 'amb errors'} · ${local(f.fi)}`) : null,
+    log ? el('details', { open: f.en_curs || f.ok === false }, el('summary', {}, 'Registre de l\'operació'), log) : null));
+  if (!f.en_curs && !$('#uer-form').dataset.pintat) { $('#uer-form').replaceChildren(formUer(t, d)); $('#uer-form').dataset.pintat = '1'; }
+  info('ueransim', 'com', el('h3', {}, 'Com funciona'),
+    nota('La gNB i els mòbils són contenidors de la imatge docker_ueransim de Supreeth (UERANSIM v3.2.6). Amb «xarxa Docker del core» s\'enganxen a la mateixa xarxa que l\'AMF i el UPF, amb IP fixa. ',
+      'Amb «xarxa del PC» fan servir la xarxa de l\'ordinador: llavors pots posar 127.0.0.1 o la IP d\'un altre core, però la gNB ocupa el port 2152/udp del PC (xoca si el UPF el publica).'),
+    nota(`Els mòbils fan servir IMSI consecutius a partir de ${d.config.imsi} (${d.imsis.join(', ')}). Si «Dona d'alta els abonats» està activat, es creen al core amb aquestes K/OPc si no hi són (els que ja hi són no es toquen).`),
+    el('h3', {}, 'Ordres útils al terminal'),
+    el('ul', { class: 'llista-neta ordres' },
+      [`ping -I uesimtun0 8.8.8.8`, `curl --interface uesimtun0 http://example.com`, `nr-cli imsi-${d.imsis[0]} -e status`,
+        `nr-cli imsi-${d.imsis[0]} -e "ps-establish IPv4 --sst ${d.config.sst} --dnn ${d.config.dnn}"`, 'nr-cli --dump', 'ip -4 addr show']
+        .map((o) => el('li', {}, copiable(o)))),
+    d.logs && Object.keys(d.logs).length ? el('details', {}, el('summary', {}, 'Darreres línies del registre'),
+      Object.entries(d.logs).map(([n, l]) => [el('h3', {}, n), el('pre', { class: 'consola curta' }, l)])) : null);
+}
+async function carregaUer() {
+  await omplirDestinsUE();
+  const t = $('#uer-desti').value;
+  if (!t) { $('#uer-estat').replaceChildren(el('p', { class: 'error' }, 'Cap core accessible.')); return; }
+  if (!UER) $('#uer-estat').replaceChildren(el('p', { class: 'nota' }, 'Llegint l\'estat…'));
+  try { UER = await api('GET', `/api/ueransim/${t}`); } catch (e) { UER = { error: e.message }; }
+  if (t !== $('#uer-desti').value) return;
+  pintaUer(t);
+  clearInterval(timerUer);
+  timerUer = setInterval(async () => {
+    if (document.hidden || $('#tab-ueransim').hidden) return;
+    try { UER = await api('GET', `/api/ueransim/${t}`); } catch (e) { UER = { error: e.message }; }
+    if (t === $('#uer-desti').value) pintaUer(t);
+  }, (UER && UER.feina && UER.feina.en_curs) ? 2500 : 8000);
+}
+$('#uer-refresca').addEventListener('click', () => { delete $('#uer-form').dataset.pintat; carregaUer(); });
+$('#uer-desti').addEventListener('change', () => { UER = null; delete $('#uer-form').dataset.pintat; carregaUer(); });
+
 
 inici();

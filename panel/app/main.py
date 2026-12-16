@@ -342,7 +342,8 @@ app.add_middleware(SessionMiddleware, secret_key=_secret(), session_cookie='pane
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     h = resp.headers
-    h['Content-Security-Policy'] = ("default-src 'self'; img-src 'self' data:; "
+    # style-src 'unsafe-inline': el terminal (xterm.js) posa els seus estils amb <style>; els scripts no
+    h['Content-Security-Policy'] = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                                     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     h['X-Content-Type-Options'] = 'nosniff'
     h['Referrer-Policy'] = 'no-referrer'
@@ -507,6 +508,34 @@ async def get_env(t: str, s=Depends(current_user)):
             'pendents': PENDING[t], 'serveis_agent': health.get('services', [])}
 
 
+async def _aplica(t, serveis, user):
+    """Recrea els serveis afectats per un canvi (abans era el botó «Aplicar canvis»)."""
+    try:
+        permesos = (await agent(t, 'GET', '/health', user)).get('services') or []
+    except HTTPException:
+        permesos = []
+    svcs = [x for x in dict.fromkeys(serveis) if x in permesos]
+    if not svcs and rol(t) == 'core':
+        # MCC/MNC i la resta de claus generals: les llegeixen totes les funcions del core
+        svcs = [x for x in permesos if x not in ('mongo', 'webui')]
+    if not svcs:
+        return {'aplicat': False, 'serveis': [], 'sortida': 'cap servei a recrear'}
+    try:
+        r = await agent(t, 'POST', '/apply', user, timeout=float(CFG.get('apply_timeout', 300)) + 30,
+                        json={'services': svcs})
+    except HTTPException as e:
+        for x in svcs:
+            if x not in PENDING[t]:
+                PENDING[t].append(x)
+        return {'aplicat': False, 'serveis': svcs, 'error': str(e.detail)}
+    if r.get('ok'):
+        PENDING[t] = [x for x in PENDING[t] if x not in svcs]
+    else:
+        PENDING[t] = list(dict.fromkeys(PENDING[t] + svcs))
+    return {'aplicat': bool(r.get('ok')), 'serveis': svcs, 'sortida': (r.get('output') or '')[-3000:],
+            'error': None if r.get('ok') else f'docker compose ha fallat (rc={r.get("rc")})'}
+
+
 async def _validate(t, changes, user):
     if not isinstance(changes, dict) or not all(isinstance(k, str) for k in changes):
         raise HTTPException(400, 'format invàlid')
@@ -577,11 +606,9 @@ async def post_env(t: str, request: Request, s=Depends(admin)):
     if not changes:
         return {**res, 'desat': False, 'missatge': 'cap canvi', 'pendents': PENDING[t]}
     r = await agent(t, 'POST', '/env', s['user'], json={'changes': changes})
-    for svc in services_for(RESTART, rol(t), changes):
-        if svc not in PENDING[t]:
-            PENDING[t].append(svc)
+    ap = await _aplica(t, services_for(RESTART, rol(t), changes), s['user'])
     return {**res, 'desat': True, 'canvis': changes, 'copia': r.get('backup'),
-            'pendents': PENDING[t]}
+            'aplicacio': ap, 'pendents': PENDING[t]}
 
 
 # ---------------------------------------------------------------- patró TDD (ràdio)
@@ -618,10 +645,8 @@ async def post_tdd(t: str, request: Request, s=Depends(admin)):
     if not v['ok']:
         return JSONResponse(v, status_code=422)
     r = await agent(t, 'POST', '/tdd', s['user'], json={'activa': activa, 'valors': valors if activa else None})
-    for svc in services_for(RESTART, rol(t), TDD_KEYS):
-        if svc not in PENDING[t]:
-            PENDING[t].append(svc)
-    return {**v, **r, 'pendents': PENDING[t]}
+    ap = await _aplica(t, services_for(RESTART, rol(t), TDD_KEYS), s['user'])
+    return {**v, **r, 'aplicacio': ap, 'pendents': PENDING[t]}
 
 
 # ---------------------------------------------------------------- diversos PLMN (opció avançada)
@@ -668,11 +693,8 @@ async def post_plmn(t: str, request: Request, s=Depends(admin)):
     if not v['ok']:
         return JSONResponse(v, status_code=422)
     r = await agent(t, 'POST', '/plmn', s['user'], json={'activa': activa, 'valors': valors if activa else None})
-    if r.get('canvis'):
-        for svc in PLMN_SERVEIS.get(st['rol'], []):
-            if svc not in PENDING[t]:
-                PENDING[t].append(svc)
-    return {**v, **r, 'pendents': PENDING[t]}
+    ap = await _aplica(t, PLMN_SERVEIS.get(st['rol'], []), s['user']) if r.get('canvis') else None
+    return {**v, **r, 'aplicacio': ap, 'pendents': PENDING[t]}
 
 
 # ---------------------------------------------------------------- subscriptors (substitueix la WebUI)
@@ -726,19 +748,6 @@ async def post_voipdeploy(t: str, request: Request, s=Depends(admin)):
     return await agent(t, 'POST', '/voip/desplegament', s['user'], json={'accio': body['accio']})
 
 
-@app.post('/api/apply/{t}')
-async def post_apply(t: str, request: Request, s=Depends(admin)):
-    body = await request.json()
-    svcs = body.get('serveis')
-    if not isinstance(svcs, list) or not svcs or not all(
-            isinstance(x, str) and NAME_RE.match(x) for x in svcs):
-        raise HTTPException(400, 'llista de serveis invàlida')
-    r = await agent(t, 'POST', '/apply', s['user'], timeout=330.0, json={'services': svcs})
-    if r.get('ok'):
-        PENDING[t] = [x for x in PENDING[t] if x not in svcs]
-    return {**r, 'pendents': PENDING[t]}
-
-
 @app.get('/api/backups/{t}')
 async def backups(t: str, s=Depends(current_user)):
     return await agent(t, 'GET', '/env/backups', s['user'])
@@ -752,10 +761,8 @@ async def restore(t: str, request: Request, s=Depends(admin)):
         raise HTTPException(400, 'nom invàlid')
     r = await agent(t, 'POST', '/env/restore', s['user'], json={'name': name})
     keys = list(SCHEMA.get(rol(t), {}).get('camps', {}))
-    for svc in services_for(RESTART, rol(t), keys):
-        if svc not in PENDING[t]:
-            PENDING[t].append(svc)
-    return {**r, 'pendents': PENDING[t]}
+    ap = await _aplica(t, services_for(RESTART, rol(t), keys), s['user'])
+    return {**r, 'aplicacio': ap, 'pendents': PENDING[t]}
 
 
 # ---------------------------------------------------------------- UPF separat
@@ -841,6 +848,56 @@ async def post_streaming_whep(t: str, request: Request, s=Depends(current_user))
     if not isinstance(cami, str) or not CAMI_RE.match(cami) or not isinstance(sdp, str) or len(sdp) > 30000:
         raise HTTPException(400, 'petició invàlida')
     return await agent(t, 'POST', '/streaming/whep', s['user'], timeout=20.0, json={'cami': cami, 'sdp': sdp})
+
+
+# ---------------------------------------------------------------- terminals dins dels contenidors
+@app.post('/api/terminal/{t}')
+async def post_terminal(t: str, request: Request, s=Depends(admin)):
+    body = await request.json()
+    acc = body.get('accio')
+    if acc not in ('obre', 'io', 'tanca'):
+        raise HTTPException(400, 'acció invàlida')
+    cos = {'accio': acc}
+    for k in ('files', 'columnes'):
+        if isinstance(body.get(k), int):
+            cos[k] = body[k]
+    if acc == 'obre':
+        if not isinstance(body.get('contenidor'), str) or not NAME_RE.match(body['contenidor']):
+            raise HTTPException(400, 'contenidor invàlid')
+        cos['contenidor'] = body['contenidor']
+    else:
+        if not isinstance(body.get('id'), str) or not CAMI_RE.match(body['id']):
+            raise HTTPException(400, 'terminal invàlid')
+        cos['id'] = body['id']
+    if acc == 'io':
+        e = body.get('entrada') or ''
+        if not isinstance(e, str) or len(e) > 40000:
+            raise HTTPException(400, 'entrada massa llarga')
+        cos['entrada'] = e
+        cos['espera'] = min(max(float(body.get('espera') or 0), 0.0), 1.5)
+    return await agent(t, 'POST', '/terminal', s['user'], timeout=20.0, json=cos)
+
+
+# ---------------------------------------------------------------- UERANSIM (gNB i mòbils simulats)
+@app.get('/api/ueransim/{t}')
+async def get_ueransim(t: str, s=Depends(admin_read)):
+    _core_de(t)
+    return await agent(t, 'GET', '/ueransim', s['user'], timeout=40.0)
+
+
+@app.post('/api/ueransim/{t}')
+async def post_ueransim(t: str, request: Request, s=Depends(admin)):
+    _core_de(t)
+    body = await request.json()
+    acc = body.get('accio')
+    if acc not in ('desa', 'arrenca', 'atura'):
+        raise HTTPException(400, 'acció invàlida')
+    cos = {'accio': acc}
+    if acc in ('desa', 'arrenca'):
+        if not isinstance(body.get('config'), dict):
+            raise HTTPException(400, 'configuració invàlida')
+        cos['config'] = body['config']
+    return await agent(t, 'POST', '/ueransim', s['user'], timeout=30.0, json=cos)
 
 
 @app.post('/api/project/{t}')

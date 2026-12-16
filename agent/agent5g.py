@@ -20,7 +20,9 @@ permès. Només sap fer operacions d'una llista blanca:
   POST /voip                   -> {"accio": "alta", "imsi", "msisdn"} | {"accio": "baixa", "imsi"}
   GET  /voip/desplegament      -> contenidors IMS (Kamailio, PyHSS, MySQL...), imatges i feina en curs
   POST /voip/desplegament      -> {"accio": "activa"|"desactiva"}: up/stop dels serveis IMS en segon
-                                  pla; en activar, alta VoIP dels abonats amb número de telèfon
+                                  pla. En activar, baixa la darrera versió dels fitxers IMS del repositori
+                                  de Supreeth i els sobreescriu (amb còpia), i dona d'alta la VoIP dels
+                                  abonats amb número de telèfon
   GET  /plmn                   -> diversos PLMN: actiu? fitxers afectats
   POST /plmn                   -> {"activa": true, "valors": {"MCC_2","MNC_2"} | {"PLMN_2"}}
                                   core: amf.yaml, nrf.yaml, amf_init.sh, nrf_init.sh i .env
@@ -35,6 +37,11 @@ permès. Només sap fer operacions d'una llista blanca:
   GET  /radio_ues              -> mètriques de ràdio per UE del gNB (CQI, RI, MCS, velocitat...)
                                   amb els identificadors NGAP de cada RNTI (log del gNB)
   GET  /audit?tail=N
+  POST /terminal               -> {"accio": "obre", "contenidor"} | {"accio": "io", "id", "entrada" (base64),
+                                  "espera"} | {"accio": "tanca", "id"}: terminal (docker exec -it) dins d'un
+                                  contenidor de la llista blanca
+  GET  /ueransim               -> (core) configuració i estat de la gNB i els mòbils simulats (UERANSIM)
+  POST /ueransim               -> (core) {"accio": "desa"|"arrenca"|"atura", "config": {...}}
   GET  /radios                 -> (core) ràdios connectades al core per l'enllaç ràdio -> core
   GET|POST /radio/<id>/<camí>  -> (core) reenvia la petició a aquella ràdio per l'enllaç
   GET  /upf                    -> (core) on és el UPF (dins o separat), PFCP de l'SMF, PCs amb UPF connectats
@@ -1522,6 +1529,7 @@ def voip_desplegament():
         job = {k: (list(x) if k == 'log' else x) for k, x in VOIP_JOB.items()}
     info = pyhss_info()
     return {'compose_file': v['compose_file'], 'compose_existeix': os.path.isfile(f),
+            'imatges_falten': _voip_imatges(), 'font': f'github.com/{SUPREETH_REPO} ({SUPREETH_BRANCA})',
             'carpetes_falten': falten, 'contenidors': estat, 'imatges': imatges,
             'activa': len(en_marxa) == len(v['serveis']), 'parcial': 0 < len(en_marxa) < len(v['serveis']),
             'pyhss': {k: x for k, x in info.items() if k != 'api'}, 'feina': job}
@@ -1586,27 +1594,48 @@ def voip_provisiona_tots():
     return ok, errs
 
 
+def _voip_imatges():
+    """Les imatges IMS que encara no hi són: si en falta alguna, la primera activació triga."""
+    falten = []
+    for img in list(VOIP_IMATGES) + ['docker_dns', 'docker_rtpengine']:
+        rc, _ = run([CFG['docker_bin'], 'image', 'inspect', '--format', '{{.Id}}', img], timeout=15)
+        if rc != 0:
+            falten.append(img)
+    return falten
+
+
 def _voip_feina(accio):
     v = voip_cfg()
     base, f = _voip_compose()
     ok = False
     try:
         if accio == 'activa':
-            _jlog(f'Activant VoIP amb {os.path.basename(f)}: {", ".join(v["serveis"])}')
+            _jlog(f'Activant VoIP: {", ".join(v["serveis"])}')
+            # 1) sempre la darrera versió dels fitxers IMS de Supreeth, tant si el projecte ja els té com si no
+            voip_porta_fitxers()
+            base, f = _voip_compose()
+            if not os.path.isfile(f):
+                raise RuntimeError(f'el repositori baixat no té {v["compose_file"]}')
+            # 2) imatges: les de ghcr.io (fetes per Supreeth) es tornen a baixar si n'hi ha de noves
             for img, ref in VOIP_IMATGES.items():
-                rc, _ = run([CFG['docker_bin'], 'image', 'inspect', '--format', '{{.Id}}', img], timeout=15)
-                if rc == 0:
-                    _jlog(f'Imatge {img}: ja hi és')
-                    continue
                 _jlog(f'Imatge {img}: baixant {ref}')
                 if _run_log([CFG['docker_bin'], 'pull', ref], v['timeout']) == 0:
                     run([CFG['docker_bin'], 'tag', ref, img], timeout=30)
+                    continue
+                rc, _ = run([CFG['docker_bin'], 'image', 'inspect', '--format', '{{.Id}}', img], timeout=15)
+                if rc == 0:
+                    _jlog('  no s\'ha pogut baixar: faig servir la que ja hi ha')
                 elif img == 'docker_kamailio':
-                    raise RuntimeError('no s\'ha pogut baixar la imatge de Kamailio (cal Internet a ghcr.io)')
+                    _jlog('  no s\'ha pogut baixar: COMPILO Kamailio des de ./ims_base (la primera vegada pot trigar 20-40 minuts)')
+                    if _run_log([CFG['docker_bin'], 'build', '-t', 'docker_kamailio',
+                                 os.path.join(CFG['project_dir'], 'ims_base')], 2 * v['timeout']) != 0:
+                        raise RuntimeError('no s\'ha pogut compilar Kamailio')
                 else:
-                    _jlog(f'  no s\'ha pogut baixar: el compose la construirà des de ./{img[7:]}')
-            _jlog('docker compose up -d --no-deps (els contenidors del core 5G no es toquen)')
-            rc = _run_log(base + ['up', '-d', '--no-deps', '--build'] + v['serveis'], v['timeout'])
+                    _jlog(f'  no s\'ha pogut baixar: el compose la compilarà des de ./{img[7:]} (pot trigar uns minuts)')
+            # 3) dns i rtpengine no són a ghcr.io: el compose les compila si no hi són (només la primera vegada)
+            _jlog('docker compose up -d --no-deps (els contenidors del core 5G no es toquen; '
+                  'el que falti es compila ara)')
+            rc = _run_log(base + ['up', '-d', '--no-deps'] + v['serveis'], v['timeout'])
             if rc != 0:
                 raise RuntimeError(f'docker compose up ha fallat (rc={rc})')
             _jlog('Esperant l\'API de PyHSS (port 8080)…')
@@ -1615,9 +1644,11 @@ def _voip_feina(accio):
             _jlog('PyHSS respon. Alta VoIP dels abonats amb número de telèfon:')
             n, e = voip_provisiona_tots()
             _jlog(f'Fet: {n} abonats amb VoIP, {e} errors.' if n or e else
-                  'Cap abonat té número de telèfon: posa\'l a Subscriptors i es donarà d\'alta sol.')
+                  'Cap abonat té número de telèfon: posa\'l a Abonats i es donarà d\'alta sol.')
             ok = e == 0
         else:
+            if not os.path.isfile(f):
+                raise RuntimeError(f'no hi ha {v["compose_file"]}: la VoIP no s\'ha activat mai en aquest core')
             _jlog(f'Aturant VoIP: {", ".join(reversed(v["serveis"]))} (les dades de MySQL es conserven)')
             rc = _run_log(base + ['stop'] + list(reversed(v['serveis'])), v['timeout'])
             ok = rc == 0
@@ -1625,7 +1656,7 @@ def _voip_feina(accio):
                 raise RuntimeError(f'docker compose stop ha fallat (rc={rc})')
             _jlog('Aturat.')
     except Exception as e:  # noqa: BLE001
-        _jlog(f'ERROR: {_redact(e) if isinstance(e, (RuntimeError, ValueError)) else type(e).__name__}')
+        _jlog(f'ERROR: {_redact(e) if isinstance(e, (RuntimeError, ValueError, OSError)) else type(e).__name__}')
         ok = False
     finally:
         with VOIP_JOB_LOCK:
@@ -1638,13 +1669,6 @@ def voip_desplega(accio):
         raise LookupError
     if accio not in ('activa', 'desactiva'):
         raise ValueError('acció invàlida')
-    _, f = _voip_compose()
-    if accio == 'activa':
-        if not os.path.isfile(f):
-            raise ValueError(f'Aquesta versió del core no té {v["compose_file"]}: cal la versió amb VoIP (normal+ip).')
-        falten = [d for d in v['serveis'] if d != 'mysql' and not os.path.isdir(os.path.join(CFG['project_dir'], d))]
-        if falten:
-            raise ValueError(f'Falten carpetes de configuració IMS al projecte: {", ".join(falten)}')
     with VOIP_JOB_LOCK:
         if VOIP_JOB['en_curs']:
             raise ValueError('Ja hi ha una operació VoIP en curs')
@@ -1981,6 +2005,783 @@ def streaming_whep(cami, sdp):
 
 
 # ---------------------------------------------------------------- docker
+# ---------------------------------------------------------------- repositori de Supreeth (docker_open5gs)
+# La VoIP i UERANSIM fan servir els fitxers de github.com/herlesupreeth/docker_open5gs. Es baixen
+# sempre de nou (darrera versió de la branca) i, per a la VoIP, se sobreescriuen al projecte.
+SUPREETH_REPO = 'herlesupreeth/docker_open5gs'
+SUPREETH_BRANCA = 'master'
+
+
+def _dir_dades(nom):
+    d = os.path.join(os.path.dirname(CFG['audit_log']) or '/var/lib/agent5g', nom)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def _extreu_segur(tgz, dest):
+    import tarfile
+    with tarfile.open(tgz) as t:
+        if hasattr(tarfile, 'data_filter'):
+            t.extractall(dest, filter='data')
+            return
+        base = os.path.realpath(dest)
+        for m in t.getmembers():               # Python antic: només fitxers i carpetes de dins
+            p = os.path.realpath(os.path.join(dest, m.name))
+            if not (m.isfile() or m.isdir()) or not p.startswith(base + os.sep):
+                continue
+            t.extract(m, dest)
+
+
+def supreeth_baixa(log):
+    """Baixa la darrera versió del repositori -> carpeta arrel. Primer el .tar.gz de GitHub
+    (només Python); si falla, git clone. log(text) va informant."""
+    import shutil
+    base = _dir_dades('supreeth')
+    for x in os.listdir(base):
+        shutil.rmtree(os.path.join(base, x), ignore_errors=True) if os.path.isdir(os.path.join(base, x)) \
+            else os.remove(os.path.join(base, x))
+    url = f'https://codeload.github.com/{SUPREETH_REPO}/tar.gz/refs/heads/{SUPREETH_BRANCA}'
+    log(f'Baixant {SUPREETH_REPO} ({SUPREETH_BRANCA}) de GitHub…')
+    try:
+        tgz = os.path.join(base, 'repo.tar.gz')
+        req = urllib.request.Request(url, headers={'User-Agent': 'agent5g'})
+        with urllib.request.urlopen(req, timeout=120) as r, open(tgz, 'wb') as f:
+            shutil.copyfileobj(r, f)
+        dest = os.path.join(base, 'x')
+        os.makedirs(dest)
+        _extreu_segur(tgz, dest)
+        os.remove(tgz)
+        arrels = [os.path.join(dest, d) for d in os.listdir(dest) if os.path.isdir(os.path.join(dest, d))]
+        if len(arrels) == 1 and os.path.isfile(os.path.join(arrels[0], 'sa-deploy.yaml')):
+            log('  baixat (arxiu .tar.gz)')
+            return arrels[0]
+        raise RuntimeError('arxiu inesperat')
+    except (OSError, RuntimeError, ValueError) as e:
+        log(f'  el .tar.gz no ha anat ({type(e).__name__}); provo amb git clone')
+    dest = os.path.join(base, 'git')
+    rc, out = run(['git', 'clone', '--depth', '1', '--branch', SUPREETH_BRANCA,
+                   f'https://github.com/{SUPREETH_REPO}.git', dest], timeout=600)
+    if rc != 0 or not os.path.isfile(os.path.join(dest, 'sa-deploy.yaml')):
+        raise RuntimeError('no s\'ha pogut baixar el repositori de Supreeth (cal Internet a github.com): '
+                           + out.strip()[-200:])
+    log('  baixat (git clone)')
+    return dest
+
+
+def _propietari_projecte():
+    st = os.stat(CFG['project_dir'])
+    return st.st_uid, st.st_gid
+
+
+def _copia_arbre(src, dst, uid, gid):
+    """Copia (sobreescrivint) src -> dst. Els fitxers que només hi ha al destí es conserven."""
+    import shutil
+    if os.path.isdir(src):
+        os.makedirs(dst, exist_ok=True)
+        for d, _dirs, fs in os.walk(src):
+            rel = os.path.relpath(d, src)
+            od = os.path.normpath(os.path.join(dst, rel))
+            os.makedirs(od, exist_ok=True)
+            try:
+                os.chown(od, uid, gid)
+            except OSError:
+                pass
+            for f in fs:
+                s, o = os.path.join(d, f), os.path.join(od, f)
+                if os.path.islink(s):
+                    continue
+                if os.path.islink(o):
+                    os.remove(o)
+                shutil.copy2(s, o)
+                try:
+                    os.chown(o, uid, gid)
+                except OSError:
+                    pass
+    else:
+        if os.path.islink(dst):
+            os.remove(dst)
+        shutil.copy2(src, dst)
+        try:
+            os.chown(dst, uid, gid)
+        except OSError:
+            pass
+
+
+def _copia_seguretat_tar(noms, prefix):
+    """tar.gz a backup_dir amb el que hi ha ara al projecte d'aquests fitxers/carpetes."""
+    import tarfile
+    hi_son = [n for n in noms if os.path.exists(os.path.join(CFG['project_dir'], n))]
+    if not hi_son:
+        return None
+    nom = f'{prefix}-{dt.datetime.now().strftime("%Y%m%d-%H%M%S")}.tar.gz'
+    path = os.path.join(CFG['backup_dir'], nom)
+
+    def fora_logs(ti):            # els logs de PyHSS no cal guardar-los
+        return None if re.match(r'^pyhss/logs(/|$)', ti.name) else ti
+    with tarfile.open(path, 'w:gz') as t:
+        for n in hi_son:
+            t.add(os.path.join(CFG['project_dir'], n), arcname=n, filter=fora_logs)
+    os.chmod(path, 0o600)
+    return nom
+
+
+def _env_afegeix_falten(env_ref_path, marca):
+    """Afegeix al .env del projecte les claus del .env de referència que no hi són (no en canvia cap)."""
+    with open(env_ref_path) as f:
+        ref = [LINE_RE.match(l.rstrip('\n')) for l in f]
+    actual = read_env()
+    falten = [(m.group(2), m.group(4)) for m in ref if m and m.group(2) not in actual]
+    vistes, net = set(), []
+    for k, v in falten:
+        if k not in vistes:
+            vistes.add(k)
+            net.append((k, v))
+    if not net:
+        return []
+    lines = _read_lines(CFG['_env_path'])
+    while lines and lines[-1] == '':
+        lines.pop()
+    lines += ['', marca] + [f'{k}={v}' for k, v in net] + ['']
+    _commit({CFG['_env_path']: lines})
+    return [k for k, _ in net]
+
+
+# Fitxers de la VoIP (IMS) que es porten del repositori de Supreeth i se sobreescriuen
+VOIP_FITXERS = ['sa-vonr-deploy.yaml', 'dns', 'rtpengine', 'mysql', 'pyhss', 'icscf', 'scscf', 'pcscf',
+                'smsc', 'ims_base']
+VOIP_ENV_MARCA = '# --- afegit per agent5g en activar la VoIP (valors de herlesupreeth/docker_open5gs)'
+
+
+def voip_porta_fitxers():
+    """Baixa el repositori de Supreeth i sobreescriu els fitxers IMS del projecte (amb còpia)."""
+    arrel = supreeth_baixa(_jlog)
+    v = voip_cfg()
+    noms = [v['compose_file'] if n == 'sa-vonr-deploy.yaml' else n for n in VOIP_FITXERS]
+    bak = _copia_seguretat_tar(noms, 'voip')
+    if bak:
+        _jlog(f'Còpia del que hi havia: {os.path.join(CFG["backup_dir"], bak)}')
+    uid, gid = _propietari_projecte()
+    for n, dst in zip(VOIP_FITXERS, noms):
+        src = os.path.join(arrel, n)
+        if not os.path.exists(src):
+            _jlog(f'  {n}: no és al repositori (el salto)')
+            continue
+        hi_era = os.path.exists(os.path.join(CFG['project_dir'], dst))
+        _copia_arbre(src, os.path.join(CFG['project_dir'], dst), uid, gid)
+        _jlog(f'  {dst}: {"sobreescrit" if hi_era else "nou"}')
+    afegides = _env_afegeix_falten(os.path.join(arrel, '.env'), VOIP_ENV_MARCA)
+    if afegides:
+        _jlog(f'.env: afegides {len(afegides)} variables que faltaven ({", ".join(afegides[:12])}'
+              f'{"…" if len(afegides) > 12 else ""})')
+    env = read_env()
+    if env.get('TEST_NETWORK') and env.get('TEST_NETWORK') != '172.22.0.0/24':
+        _jlog(f'AVÍS: la xarxa del core és {env["TEST_NETWORK"]}; revisa les IP IMS del .env (PCSCF_IP, ...)')
+    return arrel
+
+
+# ---------------------------------------------------------------- feines en segon pla (amb registre)
+class Feina:
+    """Una operació llarga (baixar imatges, compilar...) que el panell segueix pel registre."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.estat = {'en_curs': False, 'accio': None, 'inici': None, 'fi': None, 'ok': None}
+        self.log = deque(maxlen=600)
+
+    def escriu(self, txt):
+        with self.lock:
+            for l in str(txt).splitlines() or ['']:
+                self.log.append(f'{dt.datetime.now().strftime("%H:%M:%S")} {_redact_log(l)}')
+
+    def foto(self):
+        with self.lock:
+            return {**self.estat, 'log': list(self.log)}
+
+    def comenca(self, accio, fn):
+        with self.lock:
+            if self.estat['en_curs']:
+                raise ValueError('Ja hi ha una operació en curs')
+            self.estat.update(en_curs=True, accio=accio, inici=now(), fi=None, ok=None)
+            self.log.clear()
+
+        def fil():
+            ok = False
+            try:
+                ok = bool(fn())
+            except Exception as e:  # noqa: BLE001
+                self.escriu(f'ERROR: {_redact(e) if isinstance(e, (RuntimeError, ValueError, OSError)) else type(e).__name__}')
+            finally:
+                with self.lock:
+                    self.estat.update(en_curs=False, fi=now(), ok=ok)
+        threading.Thread(target=fil, daemon=True).start()
+        return {'accio': accio, 'inici': self.estat['inici']}
+
+    def executa(self, args, timeout):
+        """Executa (sense shell) abocant la sortida al registre."""
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=CFG['project_dir'],
+                             env=_docker_env())
+        t = threading.Timer(timeout, p.kill)
+        t.start()
+        try:
+            for line in iter(p.stdout.readline, b''):
+                l = line.decode('utf-8', 'replace').rstrip()
+                if l:
+                    self.escriu('  ' + l)
+            return p.wait()
+        finally:
+            t.cancel()
+
+
+# ---------------------------------------------------------------- UERANSIM (gNB i mòbils simulats al core)
+# Imatge de Supreeth (docker_ueransim: UERANSIM v3.2.6 compilat). Es baixa ja feta de ghcr.io; si no
+# es pot, es compila amb el Dockerfile del seu repositori (uns minuts la primera vegada).
+UER_IMATGE = 'docker_ueransim'
+UER_REF = 'ghcr.io/herlesupreeth/docker_ueransim:master'
+UER_GNB, UER_UE = 'ueransim_gnb', 'ueransim_ue'
+UER_CONTENIDORS = [UER_GNB, UER_UE]
+UER_BIN = '/UERANSIM/build'
+UER_FEINA = Feina()
+# Abonat de prova per defecte (valors de prova coneguts, només per al laboratori)
+UER_K = '465B5CE8B199B49FAA5F0A2EE238A6BC'
+UER_OPC = 'E8ED289DEBA952E4283B54E88E6183CA'
+
+
+def uer_permes():
+    return CFG.get('role') == 'core' and bool((CFG.get('ueransim') or {}).get('permes', True))
+
+
+def _uer_dir():
+    return _dir_dades('ueransim')
+
+
+def _xarxa_de(contenidor):
+    """{xarxa, subxarxa, ip} de la primera xarxa IPv4 del contenidor (o None)."""
+    rc, out = run([CFG['docker_bin'], 'inspect', '-f', '{{json .NetworkSettings.Networks}}', contenidor], timeout=15)
+    if rc != 0:
+        return None
+    try:
+        xs = json.loads(out) or {}
+    except ValueError:
+        return None
+    for nom, x in xs.items():
+        ip = x.get('IPAddress')
+        if not ip:
+            continue
+        rc, sub = run([CFG['docker_bin'], 'network', 'inspect', '-f', '{{range .IPAM.Config}}{{.Subnet}} {{end}}', nom],
+                      timeout=15)
+        for c in (sub.split() if rc == 0 else []):
+            try:
+                net = ipaddress.ip_network(c, strict=False)
+            except ValueError:
+                continue
+            if net.version == 4 and ipaddress.ip_address(ip) in net:
+                return {'xarxa': nom, 'subxarxa': str(net), 'ip': ip}
+    return None
+
+
+def _ips_ocupades(xarxa):
+    rc, out = run([CFG['docker_bin'], 'network', 'inspect', '-f',
+                   '{{range .Containers}}{{.Name}}={{.IPv4Address}} {{end}}', xarxa], timeout=15)
+    res = {}
+    for p in (out.split() if rc == 0 else []):
+        n, _, ip = p.partition('=')
+        res[ip.split('/')[0]] = n
+    return res
+
+
+def uer_defecte():
+    env = {}
+    try:
+        env = read_env()
+    except OSError:
+        pass
+    net = _xarxa_de('amf')
+    pre = None
+    if net:
+        pre = '.'.join(net['subxarxa'].split('/')[0].split('.')[:3])
+    mcc = env.get('MCC', '001').strip('"\'')
+    mnc = env.get('MNC', '01').strip('"\'')
+    tac = (env.get('TAC') or '1').split(',')[0].strip('"\' ') or '1'
+    n = max(1, 15 - len(mcc) - len(mnc))
+    return {
+        'xarxa': 'core',
+        'amf_ip': (net or {}).get('ip') or env.get('AMF_IP') or '127.0.0.1',
+        'amf_port': 38412,
+        'gnb_ip': env.get('NR_GNB_IP') or (f'{pre}.23' if pre else env.get('DOCKER_HOST_IP') or '127.0.0.1'),
+        'ue_ip': env.get('NR_UE_IP') or (f'{pre}.24' if pre else ''),
+        'mcc': mcc, 'mnc': mnc, 'tac': int(tac) if tac.isdigit() else 1,
+        'nci': '0x000000010', 'id_length': 32,
+        'sst': 1, 'sd': '', 'dnn': 'internet',
+        'imsi': f'{mcc}{mnc}{"9801".zfill(n)}', 'n_ues': 1,
+        'k': UER_K, 'opc': UER_OPC, 'amf': '8000', 'imei': '356938035643803',
+        'alta_abonat': True,
+    }
+
+
+def uer_config():
+    d = uer_defecte()
+    try:
+        with open(os.path.join(_uer_dir(), 'config.json')) as f:
+            d.update({k: v for k, v in json.load(f).items() if k in d})
+    except (OSError, ValueError):
+        pass
+    return d
+
+
+def _ip4(v, nom):
+    try:
+        return str(ipaddress.IPv4Address(str(v).strip()))
+    except ValueError:
+        raise ValueError(f'{nom}: IP invàlida') from None
+
+
+def uer_valida(c):
+    if not isinstance(c, dict):
+        raise ValueError('configuració invàlida')
+    d = uer_defecte()
+    o = {}
+    o['xarxa'] = c.get('xarxa', d['xarxa'])
+    if o['xarxa'] not in ('core', 'host'):
+        raise ValueError('xarxa: core o host')
+    o['amf_ip'] = _ip4(c.get('amf_ip', d['amf_ip']), 'IP de l\'AMF')
+    o['gnb_ip'] = _ip4(c.get('gnb_ip', d['gnb_ip']), 'IP de la gNB')
+    o['ue_ip'] = _ip4(c.get('ue_ip'), 'IP del mòbil') if o['xarxa'] == 'core' else str(c.get('ue_ip') or d['ue_ip'] or '')
+    for k, lo, hi in (('amf_port', 1, 65535), ('tac', 0, 16777215), ('sst', 1, 255), ('n_ues', 1, 20),
+                      ('id_length', 22, 32)):
+        try:
+            o[k] = int(c.get(k, d[k]))
+        except (TypeError, ValueError):
+            raise ValueError(f'{k}: ha de ser un número') from None
+        if not lo <= o[k] <= hi:
+            raise ValueError(f'{k}: entre {lo} i {hi}')
+    for k, rx, txt in (('mcc', r'[0-9]{3}', '3 xifres'), ('mnc', r'[0-9]{2,3}', '2 o 3 xifres'),
+                       ('sd', r'([0-9A-Fa-f]{6})?', '6 xifres hexadecimals o buit'),
+                       ('dnn', r'[A-Za-z0-9][A-Za-z0-9.-]{0,62}', 'lletres, xifres, punt i guió'),
+                       ('imsi', r'[0-9]{6,15}', '6-15 xifres'), ('k', r'[0-9A-Fa-f]{32}', '32 xifres hexadecimals'),
+                       ('opc', r'[0-9A-Fa-f]{32}', '32 xifres hexadecimals'), ('amf', r'[0-9A-Fa-f]{4}', '4 xifres hexadecimals'),
+                       ('imei', r'[0-9]{15}', '15 xifres'), ('nci', r'(0x)?[0-9A-Fa-f]{1,9}', 'hexadecimal de fins a 36 bits')):
+        v = str(c.get(k, d[k]) if c.get(k) is not None else d[k]).strip()
+        if not re.fullmatch(rx, v):
+            raise ValueError(f'{k}: {txt}')
+        o[k] = v
+    if not o['nci'].lower().startswith('0x'):
+        o['nci'] = '0x' + o['nci']
+    if not o['imsi'].startswith(o['mcc'] + o['mnc']):
+        raise ValueError(f'l\'IMSI ha de començar pel PLMN {o["mcc"]}{o["mnc"]}')
+    if len(str(int(o['imsi']) + o['n_ues'] - 1)) > len(o['imsi']):
+        raise ValueError('massa mòbils per a aquest IMSI')
+    o['alta_abonat'] = bool(c.get('alta_abonat', d['alta_abonat']))
+    return o
+
+
+def uer_desa(c):
+    o = uer_valida(c)
+    p = os.path.join(_uer_dir(), 'config.json')
+    with open(p, 'w') as f:
+        json.dump(o, f, indent=1)
+    os.chmod(p, 0o600)
+    return o
+
+
+def _uer_yaml(c):
+    sd = f'\n    sd: 0x{c["sd"].lower()}' if c['sd'] else ''
+    link = '127.0.0.1' if c['xarxa'] == 'host' and c['gnb_ip'] != '127.0.0.1' else c['gnb_ip']
+    gnb = f"""# GENERAT per agent5g (panel5g, pestanya UERANSIM)
+mcc: '{c['mcc']}'
+mnc: '{c['mnc']}'
+nci: '{c['nci']}'
+idLength: {c['id_length']}
+tac: {c['tac']}
+linkIp: {link}
+ngapIp: {c['gnb_ip']}
+gtpIp: {c['gnb_ip']}
+amfConfigs:
+  - address: {c['amf_ip']}
+    port: {c['amf_port']}
+slices:
+  - sst: {c['sst']}{sd}
+ignoreStreamIds: true
+"""
+    sdu = f'\n      sd: 0x{c["sd"].lower()}' if c['sd'] else ''
+    ue = f"""# GENERAT per agent5g (panel5g, pestanya UERANSIM)
+supi: 'imsi-{c['imsi']}'
+mcc: '{c['mcc']}'
+mnc: '{c['mnc']}'
+key: '{c['k'].upper()}'
+op: '{c['opc'].upper()}'
+opType: 'OPC'
+amf: '{c['amf']}'
+imei: '{c['imei']}'
+imeiSv: '{c['imei'][:14]}01'
+gnbSearchList:
+  - {link}
+uacAic: {{mps: false, mcs: false}}
+uacAcc: {{normalClass: 0, class11: false, class12: false, class13: false, class14: false, class15: false}}
+sessions:
+  - type: 'IPv4'
+    apn: '{c['dnn']}'
+    slice:
+      sst: {c['sst']}{sdu}
+    emergency: false
+configured-nssai:
+  - sst: {c['sst']}{sd}
+default-nssai:
+  - sst: {c['sst']}{sd}
+integrity: {{IA1: true, IA2: true, IA3: true}}
+ciphering: {{EA1: true, EA2: true, EA3: true}}
+integrityMaxRate: {{uplink: 'full', downlink: 'full'}}
+"""
+    return gnb, ue
+
+
+def _uer_imsis(c):
+    return [str(int(c['imsi']) + i).zfill(len(c['imsi'])) for i in range(c['n_ues'])]
+
+
+def _uer_estat_cont(nom):
+    rc, out = run([CFG['docker_bin'], 'inspect', '-f', '{{.State.Status}}', nom], timeout=15)
+    return out.strip() if rc == 0 else 'absent'
+
+
+def _espera_log(nom, rx, segons):
+    fi = time.time() + segons
+    while time.time() < fi:
+        rc, out = run([CFG['docker_bin'], 'logs', '--tail', '300', nom], timeout=15)
+        if re.search(rx, out):
+            return True, out
+        if _uer_estat_cont(nom) != 'running':
+            return False, out
+        time.sleep(1)
+    return False, run([CFG['docker_bin'], 'logs', '--tail', '40', nom], timeout=15)[1]
+
+
+def _uer_imatge(f):
+    rc, _ = run([CFG['docker_bin'], 'image', 'inspect', '--format', '{{.Id}}', UER_IMATGE], timeout=15)
+    if rc == 0:
+        f.escriu(f'Imatge {UER_IMATGE}: ja hi és')
+        return
+    f.escriu(f'Imatge {UER_IMATGE}: baixant {UER_REF} (uns 150 MB)…')
+    if f.executa([CFG['docker_bin'], 'pull', UER_REF], 1200) == 0:
+        run([CFG['docker_bin'], 'tag', UER_REF, UER_IMATGE], timeout=30)
+        return
+    f.escriu('No s\'ha pogut baixar ja feta: la compilo amb el Dockerfile de Supreeth. '
+             'La primera vegada triga (5-20 minuts segons el PC).')
+    arrel = supreeth_baixa(f.escriu)
+    if f.executa([CFG['docker_bin'], 'build', '-t', UER_IMATGE, os.path.join(arrel, 'ueransim')], 3600) != 0:
+        raise RuntimeError('no s\'ha pogut compilar la imatge de UERANSIM')
+
+
+def _uer_abonats(f, c):
+    if not subs_enabled():
+        f.escriu('Aquest core no té MongoDB local: dona d\'alta els abonats al core on hi ha l\'AMF.')
+        return
+    for imsi in _uer_imsis(c):
+        try:
+            if _get_full(imsi):
+                f.escriu(f'Abonat {imsi}: ja existeix (no es toca; ha de tenir les mateixes K/OPc i el DNN {c["dnn"]})')
+                continue
+            ses = {'name': c['dnn'], 'type': 1, 'qos_index': 9, 'arp_priority': 8, 'arp_capability': 1,
+                   'arp_vulnerability': 1, 'ambr': {'downlink': {'value': 1, 'unit': 3}, 'uplink': {'value': 1, 'unit': 3}}}
+            with LOCK:
+                subs_save({'imsi': imsi, 'k': c['k'], 'opc': c['opc'], 'amf': c['amf'], 'msisdn': [],
+                           'ambr': {'downlink': {'value': 1, 'unit': 3}, 'uplink': {'value': 1, 'unit': 3}},
+                           'slices': [{'sst': c['sst'], 'sd': c['sd'] or None, 'default_indicator': True,
+                                       'sessions': [ses]}]}, True)
+            f.escriu(f'Abonat {imsi}: donat d\'alta (DNN {c["dnn"]}, SST {c["sst"]}{", SD " + c["sd"] if c["sd"] else ""})')
+        except (ValueError, RuntimeError) as e:
+            f.escriu(f'Abonat {imsi}: {_redact(e)}')
+
+
+def _uer_arrenca():
+    f = UER_FEINA
+    c = uer_config()
+    f.escriu(f'UERANSIM: gNB {c["gnb_ip"]} -> AMF {c["amf_ip"]}:{c["amf_port"]} · PLMN {c["mcc"]}{c["mnc"]} · '
+             f'TAC {c["tac"]} · {c["n_ues"]} mòbil(s) des de {c["imsi"]}')
+    xarxa = None
+    if c['xarxa'] == 'core':
+        net = _xarxa_de('amf')
+        if not net:
+            raise RuntimeError('no trobo la xarxa Docker del core (el contenidor amf no està en marxa): '
+                               'arrenca el core o tria la xarxa "host"')
+        xarxa = net['xarxa']
+        sub = ipaddress.ip_network(net['subxarxa'])
+        ocupades = _ips_ocupades(xarxa)
+        for nom, ip in (('gNB', c['gnb_ip']), ('mòbil', c['ue_ip'])):
+            if ipaddress.ip_address(ip) not in sub:
+                raise RuntimeError(f'la IP de la {nom} ({ip}) no és de la xarxa del core ({sub})')
+            qui = ocupades.get(ip)
+            if qui and qui not in UER_CONTENIDORS:
+                raise RuntimeError(f'la IP {ip} ja la fa servir el contenidor {qui}')
+        if c['gnb_ip'] == c['ue_ip']:
+            raise RuntimeError('la gNB i el mòbil necessiten IPs diferents')
+    _uer_imatge(f)
+    if c['alta_abonat']:
+        _uer_abonats(f, c)
+    gnb, ue = _uer_yaml(c)
+    d = _uer_dir()
+    for nom, txt in (('gnb.yaml', gnb), ('ue.yaml', ue)):
+        p = os.path.join(d, nom)
+        with open(p, 'w') as h:
+            h.write(txt)
+        os.chmod(p, 0o644)
+    os.chmod(d, 0o755)          # el procés del contenidor ha de poder llegir els fitxers
+    run([CFG['docker_bin'], 'rm', '-f', UER_UE, UER_GNB], timeout=60)
+    comu = ['--label', 'panel5g=ueransim', '--cap-add', 'NET_ADMIN', '-v', f'{d}:/config:ro',
+            '-e', f'PATH={UER_BIN}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', '-w', UER_BIN]
+
+    def xarxa_args(ip):
+        return ['--network', 'host'] if c['xarxa'] == 'host' else ['--network', xarxa, '--ip', ip]
+    f.escriu(f'gNB simulada ({c["gnb_ip"]}) -> AMF')
+    rc, out = run([CFG['docker_bin'], 'run', '-d', '--name', UER_GNB, *comu, *xarxa_args(c['gnb_ip']),
+                   '--entrypoint', f'{UER_BIN}/nr-gnb', UER_IMATGE, '-c', '/config/gnb.yaml'], timeout=60)
+    if rc != 0:
+        raise RuntimeError('docker run (gNB): ' + out.strip()[-300:])
+    ok, log = _espera_log(UER_GNB, r'NG Setup procedure is successful', 25)
+    if not ok:
+        f.escriu(log.strip()[-1500:])
+        if 'SCTP' in log and 'could not be created' in log:
+            raise RuntimeError('el kernel no té SCTP: sudo modprobe sctp i torna-ho a provar')
+        raise RuntimeError('la gNB simulada no s\'ha connectat a l\'AMF (mira el registre: sovint és PLMN, TAC o slice '
+                           'diferent del core, o la IP de l\'AMF)')
+    f.escriu('  NG Setup correcte')
+    f.escriu(f'{c["n_ues"]} mòbil(s) simulat(s) -> registre i sessió de dades (DNN {c["dnn"]})')
+    rc, out = run([CFG['docker_bin'], 'run', '-d', '--name', UER_UE, *comu, '--device', '/dev/net/tun',
+                   *xarxa_args(c['ue_ip']), '--entrypoint', f'{UER_BIN}/nr-ue', UER_IMATGE, '-c', '/config/ue.yaml',
+                   '-n', str(c['n_ues'])], timeout=60)
+    if rc != 0:
+        raise RuntimeError('docker run (mòbil): ' + out.strip()[-300:])
+    ok, log = _espera_log(UER_UE, r'TUN interface\[', 40)
+    if not ok:
+        f.escriu(log.strip()[-1500:])
+        raise RuntimeError('el mòbil simulat no té sessió de dades (abonat, claus, DNN o slice)')
+    for l in log.splitlines():
+        if 'TUN interface[' in l:
+            f.escriu('  ' + l.strip()[-160:])
+    f.escriu('Fet. Obre el terminal del mòbil per provar-lo (p. ex. ping -I uesimtun0 8.8.8.8).')
+    return True
+
+
+def _uer_atura():
+    rc, out = run([CFG['docker_bin'], 'rm', '-f', UER_UE, UER_GNB], timeout=60)
+    UER_FEINA.escriu('Contenidors esborrats (els abonats de prova es queden a la base de dades).' if rc == 0
+                     else 'docker rm: ' + out.strip()[-200:])
+    return rc == 0
+
+
+def uer_accio(accio, config=None):
+    if not uer_permes():
+        raise LookupError
+    if accio == 'desa':
+        return {'config': uer_desa(config)}
+    if accio == 'arrenca':
+        if config is not None:
+            uer_desa(config)
+        return UER_FEINA.comenca('arrenca', _uer_arrenca)
+    if accio == 'atura':
+        return UER_FEINA.comenca('atura', _uer_atura)
+    raise ValueError('acció invàlida')
+
+
+def uer_estat():
+    if not uer_permes():
+        raise LookupError
+    conts = {n: _uer_estat_cont(n) for n in UER_CONTENIDORS}
+    tuns = []
+    if conts[UER_UE] == 'running':
+        rc, out = run([CFG['docker_bin'], 'exec', UER_UE, 'ip', '-4', '-o', 'addr', 'show'], timeout=15)
+        for l in out.splitlines() if rc == 0 else []:
+            m = re.search(r'^\d+:\s+(uesimtun\d+)\s+inet\s+([0-9.]+)', l)
+            if m:
+                tuns.append({'interficie': m.group(1), 'ip': m.group(2)})
+    rc, _ = run([CFG['docker_bin'], 'image', 'inspect', '--format', '{{.Id}}', UER_IMATGE], timeout=15)
+    net = _xarxa_de('amf')
+    logs = {}
+    for n, s in conts.items():
+        if s != 'absent':
+            logs[n] = run([CFG['docker_bin'], 'logs', '--tail', '60', n], timeout=15)[1][-6000:]
+    c = uer_config()
+    return {'config': {**c, 'k': c['k'].upper(), 'opc': c['opc'].upper()}, 'defecte': uer_defecte(),
+            'xarxa_core': net, 'contenidors': conts, 'imatge': rc == 0, 'tuns': tuns,
+            'imsis': _uer_imsis(c), 'feina': UER_FEINA.foto(), 'logs': logs}
+
+
+# ---------------------------------------------------------------- terminals (docker exec dins dels contenidors)
+# El panell obre un terminal (pseudoterminal + docker exec -it) i hi parla amb peticions curtes:
+# escriure el que tecleges i llegir el que surt. Només contenidors de la llista blanca, i se
+# n'apunta l'obertura a l'auditoria. Un terminal sense ús 15 minuts es tanca sol.
+TERM_MAX = 8
+TERM_INACTIU = 900
+TERM_BUF = 512 * 1024
+TERMS = {}
+TERMS_LOCK = threading.Lock()
+TERM_ID_RE = re.compile(r'^[A-Za-z0-9_-]{16,64}$')
+
+
+def terminal_permes():
+    return bool(CFG.get('terminal', True))
+
+
+def term_contenidors():
+    s = list(CFG['containers'])
+    if uer_permes():
+        s += [c for c in UER_CONTENIDORS if c not in s]
+    st = stream_cfg()
+    if st['permes'] and st['contenidor'] not in s:
+        s.append(st['contenidor'])
+    return s
+
+
+def _term_mida(fd, rows, cols):
+    import fcntl
+    import struct
+    import termios
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+
+
+class Terminal:
+    def __init__(self, contenidor, rows, cols):
+        import fcntl
+        import termios
+        self.contenidor = contenidor
+        self.buf = bytearray()
+        self.cond = threading.Condition()
+        self.viu = True
+        self.darrer = time.time()
+        cmd = [CFG['docker_bin'], 'exec', '-it', '-e', 'TERM=xterm-256color', contenidor, 'sh', '-c',
+               'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi']
+        env = _docker_env()
+        master, slave = os.openpty()
+        _term_mida(master, rows, cols)
+        pid = os.fork()
+        if pid == 0:                          # fill: només crides de sistema fins a l'exec
+            try:
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+                for n in (0, 1, 2):
+                    os.dup2(slave, n)
+                if slave > 2:
+                    os.close(slave)
+                os.close(master)
+                os.execve(cmd[0], cmd, env)
+            finally:
+                os._exit(127)
+        os.close(slave)
+        self.pid, self.fd = pid, master
+        threading.Thread(target=self._llegeix, daemon=True).start()
+
+    def _llegeix(self):
+        while True:
+            try:
+                d = os.read(self.fd, 65536)
+            except OSError:
+                d = b''
+            if not d:
+                break
+            with self.cond:
+                self.buf += d
+                if len(self.buf) > TERM_BUF:
+                    del self.buf[:len(self.buf) - TERM_BUF]
+                self.cond.notify_all()
+        try:
+            os.waitpid(self.pid, 0)
+        except OSError:
+            pass
+        with self.cond:
+            self.viu = False
+            self.cond.notify_all()
+
+    def io(self, entrada, espera, mida=None):
+        self.darrer = time.time()
+        if mida:
+            try:
+                _term_mida(self.fd, *mida)
+            except OSError:
+                pass
+        if entrada and self.viu:
+            try:
+                os.write(self.fd, entrada)
+            except OSError:
+                pass
+        with self.cond:
+            if not self.buf and self.viu and espera > 0:
+                self.cond.wait(espera)
+            out = bytes(self.buf)
+            self.buf.clear()
+            return out, self.viu
+
+    def tanca(self):
+        import signal
+        try:
+            os.kill(self.pid, signal.SIGHUP)
+        except OSError:
+            pass
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+def _term_neteja():
+    while True:
+        time.sleep(60)
+        with TERMS_LOCK:
+            vells = [k for k, t in TERMS.items() if time.time() - t.darrer > TERM_INACTIU or
+                     (not t.viu and time.time() - t.darrer > 60)]
+            for k in vells:
+                TERMS.pop(k).tanca()
+
+
+def terminal(data, cn, user):
+    import base64
+    import secrets
+    if not terminal_permes():
+        raise LookupError
+    acc = data.get('accio')
+    try:
+        rows = max(5, min(int(data.get('files') or 24), 200))
+        cols = max(20, min(int(data.get('columnes') or 80), 400))
+    except (TypeError, ValueError):
+        raise ValueError('mida invàlida') from None
+    if acc == 'obre':
+        nom = str(data.get('contenidor') or '')
+        if nom not in term_contenidors():
+            raise ValueError('contenidor no permès')
+        if _uer_estat_cont(nom) != 'running':
+            raise ValueError(f'el contenidor {nom} no està en marxa')
+        with TERMS_LOCK:
+            if len(TERMS) >= TERM_MAX:
+                raise ValueError(f'massa terminals oberts (màxim {TERM_MAX}): tanca\'n algun')
+            tid = secrets.token_urlsafe(18)
+            TERMS[tid] = Terminal(nom, rows, cols)
+        audit(cn, user, 'terminal-obre', {'contenidor': nom})
+        return {'id': tid, 'contenidor': nom}
+    tid = str(data.get('id') or '')
+    if not TERM_ID_RE.match(tid):
+        raise ValueError('terminal invàlid')
+    with TERMS_LOCK:
+        t = TERMS.get(tid)
+    if t is None:
+        return {'id': tid, 'sortida': '', 'viu': False, 'tancat': True}
+    if acc == 'tanca':
+        with TERMS_LOCK:
+            TERMS.pop(tid, None)
+        t.tanca()
+        audit(cn, user, 'terminal-tanca', {'contenidor': t.contenidor})
+        return {'id': tid, 'viu': False}
+    if acc != 'io':
+        raise ValueError('acció invàlida')
+    try:
+        entrada = base64.b64decode(str(data.get('entrada') or ''), validate=True)
+    except ValueError:
+        raise ValueError('entrada invàlida') from None
+    try:
+        espera = max(0.0, min(float(data.get('espera') or 0), 2.0))
+    except (TypeError, ValueError):
+        espera = 0.0
+    out, viu = t.io(entrada, espera, (rows, cols) if data.get('files') else None)
+    return {'id': tid, 'sortida': base64.b64encode(out).decode(), 'viu': viu}
+
+
 def run(args, timeout=30):
     p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        timeout=timeout, cwd=CFG['project_dir'])
@@ -1989,10 +2790,11 @@ def run(args, timeout=30):
 
 def container_status():
     res = []
-    for c in CFG['containers']:
+    extres = [c for c in term_contenidors() if c not in CFG['containers']]   # UERANSIM, streaming
+    for c in CFG['containers'] + extres:
         rc, out = run([CFG['docker_bin'], 'inspect', '--format', '{{json .State}}', c])
         if rc != 0:
-            if c not in CFG.get('_voip_containers', ()):    # IMS no desplegat: no és cap error
+            if c not in CFG.get('_voip_containers', ()) and c not in extres:   # IMS/extres no desplegats: cap error
                 res.append({'name': c, 'status': 'absent'})
             continue
         try:
@@ -2016,7 +2818,7 @@ def tail_n(qs):
 
 
 def container_logs(name, n):
-    if name not in CFG['containers']:
+    if name not in CFG['containers'] and name not in term_contenidors():
         raise ValueError('contenidor no permès')
     rc, out = run([CFG['docker_bin'], 'logs', '--tail', str(n), '--timestamps', name])
     return out
@@ -3573,6 +4375,9 @@ class Handler(BaseHTTPRequestHandler):
                                      'rep_radios': ENLLAC is not None,
                                      'upf_gestionat': upf_gestionat(),
                                      'streaming': bool(stream_cfg()['permes']),
+                                     'ueransim': uer_permes(),
+                                     'terminal': terminal_permes(),
+                                     'terminal_contenidors': term_contenidors() if terminal_permes() else [],
                                      'upf': ({'actiu': upf_json().get('actiu'), **_upf_cfg()}
                                              if CFG.get('role') == 'upf' else None)})
             elif url.path == '/env':
@@ -3643,6 +4448,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, streaming_estat())
                 except LookupError:
                     self.send_json(404, {'error': 'streaming no permès en aquest equip'})
+            elif url.path == '/ueransim':
+                try:
+                    self.send_json(200, uer_estat())
+                except LookupError:
+                    self.send_json(404, {'error': 'UERANSIM només es pot fer servir al core'})
             elif url.path == '/radio_ues':
                 try:
                     self.send_json(200, radio_ues())
@@ -3690,6 +4500,22 @@ class Handler(BaseHTTPRequestHandler):
                 except LookupError as e:
                     self.send_json(404, {'error': str(e)})
                 else:
+                    self.send_json(200, {'ok': True, **r})
+                return
+            if path == '/terminal':               # sense LOCK: és interactiu
+                try:
+                    self.send_json(200, terminal(data, cn, user))
+                except LookupError:
+                    self.send_json(404, {'error': 'terminals desactivats en aquest equip'})
+                return
+            if path == '/ueransim':
+                try:
+                    r = uer_accio(data.get('accio'), data.get('config'))
+                except LookupError:
+                    self.send_json(404, {'error': 'UERANSIM només es pot fer servir al core'})
+                else:
+                    audit(cn, user, f'ueransim-{data.get("accio")}', {k: v for k, v in (r.get('config') or {}).items()
+                                                                     if k not in ('k', 'opc')})
                     self.send_json(200, {'ok': True, **r})
                 return
             if path in ('/streaming', '/streaming/whep'):
@@ -4150,6 +4976,7 @@ def main():
         threading.Thread(target=ENLLAC.escolta, daemon=True,
                          args=(enl.get('listen') or '0.0.0.0', int(enl.get('port') or ENLLAC_PORT))).start()
     threading.Thread(target=streaming_al_dia, daemon=True).start()
+    threading.Thread(target=_term_neteja, daemon=True).start()
     if CFG.get('core'):                       # ràdio: truca al core
         enllac_radio()
     if not CFG['listen']:                     # no escolta cap port: només l'enllaç

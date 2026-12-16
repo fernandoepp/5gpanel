@@ -2195,6 +2195,398 @@
 "{} · {} imatges amb error": [
 "{} · {} imágenes con error",
 "{} · {} frames with errors"
+],
+"Monitoratge": [
+"Monitorización",
+"Monitoring"
+],
+"Gestió": [
+"Gestión",
+"Management"
+],
+"Edge computing": [
+"Edge computing",
+"Edge computing"
+],
+"Proves": [
+"Pruebas",
+"Testing"
+],
+"Informació": [
+"Información",
+"Information"
+],
+"Simulador UERANSIM": [
+"Simulador UERANSIM",
+"UERANSIM simulator"
+],
+"Una gNodeB i mòbils simulats dins la màquina del core, amb terminal per provar-los.": [
+"Una gNodeB y móviles simulados dentro de la máquina del core, con terminal para probarlos.",
+"A simulated gNodeB and phones inside the core machine, with a terminal to test them."
+],
+"Configuració de cada equip. En desar, els serveis afectats es recreen sols.": [
+"Configuración de cada equipo. Al guardar, los servicios afectados se recrean solos.",
+"Settings of each machine. On save, the affected services are recreated automatically."
+],
+"Càmeres en directe a través del 5G: el servidor (MediaMTX) és al costat del UPF.": [
+"Cámaras en directo a través del 5G: el servidor (MediaMTX) está junto al UPF.",
+"Live cameras over 5G: the server (MediaMTX) sits next to the UPF."
+],
+"Core": [
+"Core",
+"Core"
+],
+"truca al core": [
+"llama al core",
+"calls the core"
+],
+"truca al core (UPF)": [
+"llama al core (UPF)",
+"calls the core (UPF)"
+],
+"trobat a la xarxa": [
+"encontrado en la red",
+"found on the network"
+],
+"configuració del panell": [
+"configuración del panel",
+"panel configuration"
+],
+"{} · {} de {} contenidors en marxa": [
+"{} · {} de {} contenedores en marcha",
+"{} · {} of {} containers running"
+],
+"Registre": [
+"Registro",
+"Log"
+],
+"Terminal": [
+"Terminal",
+"Terminal"
+],
+"Registre de {}": [
+"Registro de {}",
+"Log of {}"
+],
+"Obre un terminal dins de {}": [
+"Abre un terminal dentro de {}",
+"Open a terminal inside {}"
+],
+"El contenidor no està en marxa": [
+"El contenedor no está en marcha",
+"The container is not running"
+],
+"Darrera dada: {}": [
+"Último dato: {}",
+"Last value: {}"
+],
+"(contenidor aturat)": [
+"(contenedor parado)",
+"(container stopped)"
+],
+"Canvis desats que no s'han pogut aplicar: {}. Prova «Arrenca tot».": [
+"Cambios guardados que no se han podido aplicar: {}. Prueba «Arrancar todo».",
+"Saved changes that could not be applied: {}. Try «Start all»."
+],
+"Els indicadors surten dels registres dels contenidors (darrera línia que coincideix). Passa el ratolí per sobre d'un número per veure'n l'hora.": [
+"Los indicadores salen de los registros de los contenedores (última línea que coincide). Pasa el ratón por encima de un número para ver su hora.",
+"The indicators come from the container logs (last matching line). Hover a number to see its time."
+],
+"Desa i aplica": [
+"Guardar y aplicar",
+"Save and apply"
+],
+"En desar, els serveis afectats es recreen sols (tall breu del servei). Continuar?": [
+"Al guardar, los servicios afectados se recrean solos (corte breve del servicio). ¿Continuar?",
+"On save, the affected services are recreated (brief service interruption). Continue?"
+],
+"Desant i recreant els serveis afectats…": [
+"Guardando y recreando los servicios afectados…",
+"Saving and recreating the affected services…"
+],
+"Desant i recreant el gNB…": [
+"Guardando y recreando el gNB…",
+"Saving and recreating the gNB…"
+],
+"Desant i recreant els serveis…": [
+"Guardando y recreando los servicios…",
+"Saving and recreating the services…"
+],
+"Aplicat: s'ha recreat {}.": [
+"Aplicado: se ha recreado {}.",
+"Applied: {} recreated."
+],
+"Sortida de docker compose": [
+"Salida de docker compose",
+"docker compose output"
+],
+"No calia recrear cap servei.": [
+"No hacía falta recrear ningún servicio.",
+"No service needed to be recreated."
+],
+"Desat, però no s'ha pogut recrear {}: {}. Prova «Arrenca tot» a Estat.": [
+"Guardado, pero no se ha podido recrear {}: {}. Prueba «Arrancar todo» en Estado.",
+"Saved, but {} could not be recreated: {}. Try «Start all» in Status."
+],
+"Desat amb còpia de seguretat.": [
+"Guardado con copia de seguridad.",
+"Saved with a backup."
+],
+"Desat amb còpia de seguretat de cada fitxer.": [
+"Guardado con copia de seguridad de cada fichero.",
+"Saved with a backup of each file."
+],
+"Restaurar {}? Es farà una còpia de l'actual i es recrearan els serveis afectats.": [
+"¿Restaurar {}? Se hará una copia de la actual y se recrearán los servicios afectados.",
+"Restore {}? The current one will be backed up and the affected services recreated."
+],
+"Restaurat i aplicat ({}).": [
+"Restaurado y aplicado ({}).",
+"Restored and applied ({})."
+],
+"Terminal · {}": [
+"Terminal · {}",
+"Terminal · {}"
+],
+"Sessió tancada": [
+"Sesión cerrada",
+"Session closed"
+],
+"Activar el servei VoIP?": [
+"¿Activar el servicio VoIP?",
+"Enable the VoIP service?"
+],
+"Es baixarà la darrera versió dels fitxers IMS del repositori de Supreeth (docker_open5gs) i se sobreescriuran els del core (amb còpia de seguretat). El core 5G no s'atura.": [
+"Se descargará la última versión de los ficheros IMS del repositorio de Supreeth (docker_open5gs) y se sobrescribirán los del core (con copia de seguridad). El core 5G no se para.",
+"The latest IMS files will be downloaded from Supreeth's repository (docker_open5gs) and will overwrite the core's (with a backup). The 5G core keeps running."
+],
+"És la primera vegada: cal baixar i compilar imatges. Pot trigar una bona estona (10-40 minuts): espera i no tanquis el panell.": [
+"Es la primera vez: hay que descargar y compilar imágenes. Puede tardar un buen rato (10-40 minutos): espera y no cierres el panel.",
+"First time: images must be downloaded and built. It can take a while (10-40 minutes): wait and keep the panel open."
+],
+"Desplegant la VoIP ({} min)…": [
+"Desplegando la VoIP ({} min)…",
+"Deploying VoIP ({} min)…"
+],
+"Primera vegada: s'estan baixant i compilant imatges. Pot trigar 10-40 minuts. Espera un moment, el registre de sota mostra el progrés.": [
+"Primera vez: se están descargando y compilando imágenes. Puede tardar 10-40 minutos. Espera un momento, el registro de abajo muestra el progreso.",
+"First time: images are being downloaded and built. It can take 10-40 minutes. Please wait, the log below shows the progress."
+],
+"Baixant els fitxers de Supreeth i arrencant els contenidors. Uns minuts.": [
+"Descargando los ficheros de Supreeth y arrancando los contenedores. Unos minutos.",
+"Downloading Supreeth's files and starting the containers. A few minutes."
+],
+"La primera activació baixa i compila imatges (Kamailio, PyHSS, MySQL, DNS, RTPengine): pot trigar 10-40 minuts.": [
+"La primera activación descarga y compila imágenes (Kamailio, PyHSS, MySQL, DNS, RTPengine): puede tardar 10-40 minutos.",
+"The first activation downloads and builds images (Kamailio, PyHSS, MySQL, DNS, RTPengine): it can take 10-40 minutes."
+],
+"Torna a baixar de Supreeth i aplica": [
+"Volver a descargar de Supreeth y aplicar",
+"Download again from Supreeth and apply"
+],
+"Torna a baixar la darrera versió de Supreeth, sobreescriu els fitxers IMS i recrea els contenidors": [
+"Vuelve a descargar la última versión de Supreeth, sobrescribe los ficheros IMS y recrea los contenedores",
+"Downloads Supreeth's latest version again, overwrites the IMS files and recreates the containers"
+],
+"Servei de telefonia: desplega Kamailio (P/I/S-CSCF), PyHSS, MySQL, DNS i RTPengine al costat del core 5G, sense aturar-lo.": [
+"Servicio de telefonía: despliega Kamailio (P/I/S-CSCF), PyHSS, MySQL, DNS y RTPengine junto al core 5G, sin pararlo.",
+"Telephony service: deploys Kamailio (P/I/S-CSCF), PyHSS, MySQL, DNS and RTPengine next to the 5G core, without stopping it."
+],
+"En activar-lo es baixen sempre els fitxers IMS de {} i se sobreescriuen els del core (la còpia queda a /var/lib/agent5g/backups).": [
+"Al activarlo se descargan siempre los ficheros IMS de {} y se sobrescriben los del core (la copia queda en /var/lib/agent5g/backups).",
+"On enabling it, the IMS files are always downloaded from {} and overwrite the core's (the backup stays in /var/lib/agent5g/backups)."
+],
+"Tots els abonats que tenen número de telèfon queden donats d'alta per trucar.": [
+"Todos los abonados que tienen número de teléfono quedan dados de alta para llamar.",
+"All subscribers with a phone number are enabled to call."
+],
+"Números de telèfon: domini IMS {}. Un abonat amb número de telèfon queda donat d'alta per trucar:": [
+"Números de teléfono: dominio IMS {}. Un abonado con número de teléfono queda dado de alta para llamar:",
+"Phone numbers: IMS domain {}. A subscriber with a phone number is enabled to call:"
+],
+"en desar-lo a la llista d'abonats es configura sol. També pots assignar-ne un a «Números de telèfon».": [
+"al guardarlo en la lista de abonados se configura solo. También puedes asignar uno en «Números de teléfono».",
+"saving it in the subscriber list configures it. You can also assign one in «Phone numbers»."
+],
+"Com publicar una càmera a {}": [
+"Cómo publicar una cámara en {}",
+"How to publish a camera to {}"
+],
+"Cap càmera emetent. Les adreces per publicar-ne són al final de la pàgina (el nom del final, p. ex. cam1, és el de la càmera).": [
+"Ninguna cámara emitiendo. Las direcciones para publicar están al final de la página (el nombre del final, p. ej. cam1, es el de la cámara).",
+"No camera streaming. The publishing addresses are at the bottom of the page (the final name, e.g. cam1, is the camera's)."
+],
+"On es connecten": [
+"Dónde se conectan",
+"Where they connect"
+],
+"xarxa Docker del core": [
+"red Docker del core",
+"core's Docker network"
+],
+"xarxa del PC (host)": [
+"red del PC (host)",
+"PC network (host)"
+],
+"IP de l'AMF": [
+"IP del AMF",
+"AMF IP"
+],
+"Port de l'AMF (SCTP)": [
+"Puerto del AMF (SCTP)",
+"AMF port (SCTP)"
+],
+"IP de la gNB": [
+"IP de la gNB",
+"gNB IP"
+],
+"IP del contenidor dels mòbils": [
+"IP del contenedor de los móviles",
+"Phones' container IP"
+],
+"NCI (identitat de cel·la)": [
+"NCI (identidad de celda)",
+"NCI (cell identity)"
+],
+"Bits del gNB-ID": [
+"Bits del gNB-ID",
+"gNB-ID bits"
+],
+"Slice (SST)": [
+"Slice (SST)",
+"Slice (SST)"
+],
+"SD (opcional)": [
+"SD (opcional)",
+"SD (optional)"
+],
+"DNN / APN": [
+"DNN / APN",
+"DNN / APN"
+],
+"Mòbils": [
+"Móviles",
+"Phones"
+],
+"IMSI del primer mòbil": [
+"IMSI del primer móvil",
+"First phone's IMSI"
+],
+"Nombre de mòbils": [
+"Número de móviles",
+"Number of phones"
+],
+"AMF (autenticació)": [
+"AMF (autenticación)",
+"AMF (authentication)"
+],
+"Dona d'alta els abonats que falten": [
+"Dar de alta los abonados que falten",
+"Create missing subscribers"
+],
+"Desa i arrenca": [
+"Guardar y arrancar",
+"Save and start"
+],
+"Desa i reinicia": [
+"Guardar y reiniciar",
+"Save and restart"
+],
+"Només desa": [
+"Solo guardar",
+"Save only"
+],
+"Valors per defecte": [
+"Valores por defecto",
+"Default values"
+],
+"Desat. S'aplica en tornar-lo a arrencar.": [
+"Guardado. Se aplica al volver a arrancarlo.",
+"Saved. It applies on the next start."
+],
+"En marxa: segueix el progrés a dalt.": [
+"En marcha: sigue el progreso arriba.",
+"Running: follow the progress above."
+],
+"Començant…": [
+"Empezando…",
+"Starting…"
+],
+"La primera vegada cal baixar la imatge de UERANSIM (uns 150 MB) o, si no es pot, compilar-la (5-20 minuts). Continuar?": [
+"La primera vez hay que descargar la imagen de UERANSIM (unos 150 MB) o, si no se puede, compilarla (5-20 minutos). ¿Continuar?",
+"The first time the UERANSIM image must be downloaded (about 150 MB) or, if that fails, built (5-20 minutes). Continue?"
+],
+"gNB simulada": [
+"gNB simulada",
+"Simulated gNB"
+],
+"Mòbils ({})": [
+"Móviles ({})",
+"Phones ({})"
+],
+"xarxa del PC": [
+"red del PC",
+"PC network"
+],
+"Atura": [
+"Parar",
+"Stop"
+],
+"Aturar la gNB i els mòbils simulats?": [
+"¿Parar la gNB y los móviles simulados?",
+"Stop the simulated gNB and phones?"
+],
+"Arrencant UERANSIM…": [
+"Arrancando UERANSIM…",
+"Starting UERANSIM…"
+],
+"Uns segons.": [
+"Unos segundos.",
+"A few seconds."
+],
+"Primera vegada: baixant (o compilant) la imatge. Pot trigar uns minuts, espera un moment.": [
+"Primera vez: descargando (o compilando) la imagen. Puede tardar unos minutos, espera un momento.",
+"First time: downloading (or building) the image. It can take a few minutes, please wait."
+],
+"{} · IP del mòbil al 5G": [
+"{} · IP del móvil en el 5G",
+"{} · phone's IP on 5G"
+],
+"La imatge de UERANSIM encara no és en aquest PC: la primera arrencada la baixa (~150 MB) o la compila (5-20 minuts).": [
+"La imagen de UERANSIM todavía no está en este PC: el primer arranque la descarga (~150 MB) o la compila (5-20 minutos).",
+"The UERANSIM image is not on this PC yet: the first start downloads it (~150 MB) or builds it (5-20 minutes)."
+],
+"Darrera operació: {} · {}": [
+"Última operación: {} · {}",
+"Last operation: {} · {}"
+],
+"Com funciona": [
+"Cómo funciona",
+"How it works"
+],
+"Ordres útils al terminal": [
+"Órdenes útiles en el terminal",
+"Useful terminal commands"
+],
+"Darreres línies del registre": [
+"Últimas líneas del registro",
+"Last log lines"
+],
+"La gNB i els mòbils són contenidors de la imatge docker_ueransim de Supreeth (UERANSIM v3.2.6). Amb «xarxa Docker del core» s'enganxen a la mateixa xarxa que l'AMF i el UPF, amb IP fixa.": [
+"La gNB y los móviles son contenedores de la imagen docker_ueransim de Supreeth (UERANSIM v3.2.6). Con «red Docker del core» se enganchan a la misma red que el AMF y el UPF, con IP fija.",
+"The gNB and phones are containers of Supreeth's docker_ueransim image (UERANSIM v3.2.6). With «core's Docker network» they join the same network as the AMF and UPF, with a fixed IP."
+],
+"Amb «xarxa del PC» fan servir la xarxa de l'ordinador: llavors pots posar 127.0.0.1 o la IP d'un altre core, però la gNB ocupa el port 2152/udp del PC (xoca si el UPF el publica).": [
+"Con «red del PC» usan la red del ordenador: entonces puedes poner 127.0.0.1 o la IP de otro core, pero la gNB ocupa el puerto 2152/udp del PC (choca si el UPF lo publica).",
+"With «PC network» they use the computer's network: you can then set 127.0.0.1 or another core's IP, but the gNB takes port 2152/udp on the PC (clashes if the UPF publishes it)."
+],
+"Els mòbils fan servir IMSI consecutius a partir de {} ({}). Si «Dona d'alta els abonats» està activat, es creen al core amb aquestes K/OPc si no hi són (els que ja hi són no es toquen).": [
+"Los móviles usan IMSI consecutivos a partir de {} ({}). Si «Dar de alta los abonados» está activado, se crean en el core con estas K/OPc si no están (los que ya están no se tocan).",
+"Phones use consecutive IMSIs starting at {} ({}). If «Create missing subscribers» is on, they are created in the core with these K/OPc if missing (existing ones are not touched)."
+],
+"Llegint l'estat…": [
+"Leyendo el estado…",
+"Reading the status…"
 ]
 };
   // entrades amb parts variables ({} o {0}{1}...) -> expressions regulars
