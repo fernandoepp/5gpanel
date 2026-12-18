@@ -56,6 +56,7 @@ install -d -m 755 -o "${OWN%:*}" -g "${OWN#*:}" "$PANEL_DIR/app/data"
 install -m 644 -o "${OWN%:*}" -g "${OWN#*:}" "$SRC"/panel/app/data/tac_full.csv.gz "$SRC"/panel/app/data/LICENSE-tac-database "$SRC"/panel/app/data/tac_full.VERSIO "$PANEL_DIR/app/data/"
 cp -a "$PANEL_DIR/Dockerfile" "$BK/" 2>/dev/null || true
 install -m 644 -o "${OWN%:*}" -g "${OWN#*:}" "$SRC/panel/Dockerfile" "$PANEL_DIR/Dockerfile"
+install -m 644 -o "${OWN%:*}" -g "${OWN#*:}" "$SRC/panel/requirements.txt" "$PANEL_DIR/requirements.txt"
 # models.csv (código -> nombre comercial): solo si todavía no existe, para no pisar el tuyo
 if [[ -f "$SRC/panel/config/models.csv" && ! -f "$PANEL_DIR/config/models.csv" ]]; then
   install -m 644 -o "${OWN%:*}" -g "${OWN#*:}" "$SRC/panel/config/models.csv" "$PANEL_DIR/config/"

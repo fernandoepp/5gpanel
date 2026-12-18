@@ -480,3 +480,7 @@ dialog.dlg-visor { inline-size: min(80rem, 96vw); }
   @keyframes giravolt { to { rotate: 1turn; } }
 }
 #sub-editor:empty, #sub-csv:empty, #sub-voip:empty, #par-resultat:empty { margin: 0; }
+
+/* telefonia */
+#tab-telefonia textarea { inline-size: 100%; max-inline-size: 60ch; }
+.tel-qr { inline-size: clamp(10rem, 40vw, 16rem); block-size: auto; background: oklch(1 0 0); }

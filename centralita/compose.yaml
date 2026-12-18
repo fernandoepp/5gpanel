@@ -1,0 +1,24 @@
+# Compose a part: no recrea cap contenidor del core. Les variables les escriu install_extres.sh al .env.
+name: centralita
+services:
+  centralita:
+    image: centralita
+    container_name: centralita
+    dns: ${DNS_IP}
+    cap_add: [NET_ADMIN]                     # ruta cap als mòbils pel UPF
+    environment: [MCC, MNC, UE_IPV4_IMS, UPF_IP, ICSCF_IP, SCSCF_IP, PCSCF_IP, XARXA, IP_LAN, LAN, CLAVE_PC]
+    ports:
+      - "${IP_LAN}:5090:5090/udp"
+      - "${IP_LAN}:10000-10100:10000-10100/udp"
+    volumes:
+      - /var/lib/agent5g/telefonia/avisos:/avisos
+      - /var/lib/agent5g/telefonia/conf:/etc/troncal:ro
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      core:
+        ipv4_address: ${CENTRALITA_IP}
+    restart: unless-stopped
+networks:
+  core:
+    name: ${XARXA_DOCKER}
+    external: true
