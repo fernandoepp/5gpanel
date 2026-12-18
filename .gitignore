@@ -7,3 +7,5 @@ certs-5g/
 panel/certs/
 panel/app/data/tac.sqlite
 panel/app/data/tac.tmp
+centralita/eines/telefono_pc/clave
+centralita/.env

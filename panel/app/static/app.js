@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v22';
+const VERSIO = 'v23';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -80,7 +80,7 @@ pintaBotoTema();
 
 // ------------------------------------------------------------ equips (fixos i descoberts)
 const SELECTS_TOTS = ['#log-desti', '#his-desti'];
-const SELECTS_CORE = ['#ue-desti', '#gnb-desti', '#sub-desti', '#upf-desti', '#uer-desti'];
+const SELECTS_CORE = ['#ue-desti', '#gnb-desti', '#sub-desti', '#upf-desti', '#uer-desti', '#tel-desti'];
 function omplirSelects() {
   const omple = (id, llista) => {
     const s = $(id), cur = s.value;
@@ -131,6 +131,7 @@ function tab(nom) {
   clearInterval(timerVoip); timerVoip = null; clearInterval(timerUpf);
   clearInterval(timerStr); clearInterval(timerUer); timerUer = null;
   if (nom === 'ueransim') carregaUer();
+  if (nom === 'telefonia') carregaTel();
   if (nom === 'streaming') { carregaStreaming(); timerStr = setInterval(() => $('#str-auto').checked && !document.hidden && !STR_ENVIANT && carregaStreaming(), 3000); }
   if (nom !== 'estat') refrescaEquips();
   if (nom === 'upf') { carregaUpf(); timerUpf = setInterval(() => $('#upf-auto-ref').checked && !document.hidden && carregaUpf(), 5000); }
@@ -1722,6 +1723,175 @@ async function carregaUpf() {
 }
 $('#upf-refresca').addEventListener('click', carregaUpf);
 $('#upf-desti').addEventListener('change', carregaUpf);
+
+// ------------------------------------------------------------ telefonia
+// SMS, trucades amb missatge, troncal SIP i APK. L'agent ho valida tot; la contrasenya de la
+// troncal s'envia una vegada i no torna mai.
+let TEL_ABONATS = [];
+const telDestins = (v) => v.split(/[\s,;]+/).filter(Boolean);
+async function telAccio(btn, cos, confirma) {
+  if (confirma && !confirm(confirma)) return false;
+  const p = $('#tel-resultat');
+  btn.disabled = true; p.className = 'nota'; p.textContent = 'Enviant…';
+  try {
+    const r = await api('POST', `/api/telefonia/${$('#tel-desti').value}`, cos);
+    p.className = 'ok'; p.textContent = r.missatge;
+    return true;
+  } catch (e) { p.className = 'error'; p.textContent = e.message; return false; }
+  finally { btn.disabled = false; }
+}
+// qualsevol àudio que entengui el navegador -> WAV mono de 16 kHz i 16 bits en base64 (màxim 60 s)
+async function telWav(fitxer) {
+  const ctx = new OfflineAudioContext(1, 1, 16000);
+  const a = await ctx.decodeAudioData(await fitxer.arrayBuffer());
+  if (a.duration > 60) throw new Error("L'àudio ha de durar com a màxim 60 segons");
+  const n = a.length, canals = [...Array(a.numberOfChannels).keys()].map((c) => a.getChannelData(c));
+  const b = new DataView(new ArrayBuffer(44 + n * 2));
+  const txt = (o, s) => [...s].forEach((c, k) => b.setUint8(o + k, c.charCodeAt(0)));
+  txt(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); txt(8, 'WAVEfmt '); b.setUint32(16, 16, true);
+  b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 16000, true); b.setUint32(28, 32000, true);
+  b.setUint16(32, 2, true); b.setUint16(34, 16, true); txt(36, 'data'); b.setUint32(40, n * 2, true);
+  for (let k = 0; k < n; k += 1) {
+    const v = canals.reduce((s, c) => s + c[k], 0) / canals.length;
+    b.setInt16(44 + k * 2, Math.max(-1, Math.min(1, v)) * 32767, true);
+  }
+  const u = new Uint8Array(b.buffer); let s = '';
+  for (let k = 0; k < u.length; k += 8192) s += String.fromCharCode(...u.subarray(k, k + 8192));
+  return btoa(s);
+}
+function telCamp(etiqueta, attrs, cls) {
+  const i = el('input', { autocomplete: 'off', ...attrs });
+  return [el('label', { class: cls }, `${etiqueta} `, i), i];
+}
+const telBoto = (text, fn, cls) => el('button', { type: 'button', class: cls, onclick: (ev) => fn(ev.currentTarget) }, text);
+function telInstalla(que) {
+  return el('p', { class: 'nota' }, 'Encara no està instal·lat. Al core: ', el('code', {}, 'sudo ./core5g.sh'),
+    ' > Core > Instalar extras > ', que);
+}
+function telSms(d) {
+  const [la, a] = telCamp('Destinataris', { placeholder: '1001, 1004', list: 'tel-nums' }, 'creix');
+  const [ld, de] = telCamp('Número que es mostra', { value: '1000', inputmode: 'numeric', maxlength: 15 });
+  const text = el('textarea', { rows: 3, maxlength: 160 });
+  return el('section', { class: 'card' }, el('h2', {}, 'Enviar un SMS'),
+    d.sms ? [el('div', { class: 'fila' }, la, ld), el('label', {}, 'Text (fins a 160 caràcters, sense accents)', text),
+      el('div', { class: 'fila' }, telBoto('Envia el SMS', async (b) => {
+        if (await telAccio(b, { accio: 'sms', a: telDestins(a.value), de: de.value.trim(), text: text.value })) text.value = '';
+      }, 'primari'), d.cua_sms ? punt('warn', `${d.cua_sms} SMS a la cua`) : null)]
+      : nota('El servei de SMS està aturat. Activa la telefonia a «Abonats i VoIP».'));
+}
+function telTrucades(d) {
+  const caixa = el('section', { class: 'card' }, el('h2', {}, 'Trucar des del core'));
+  if (d.centralita == null) { caixa.append(telInstalla('centralita')); return caixa; }
+  if (!d.centralita) { caixa.append(nota('La centralita està aturada.')); return caixa; }
+  const real = d.troncal.activa;
+  const [la, a] = telCamp('Destinataris', { placeholder: '1001, 1004', list: 'tel-nums' }, 'creix');
+  const [ln, nom] = telCamp('Nom que es mostra', { value: 'Centralita', maxlength: 30 });
+  const [ld, de] = telCamp('Número des del qual es truca', { value: '1000', inputmode: 'numeric', maxlength: 15 });
+  const [lr, num] = telCamp('Número real', { placeholder: '+34600111222', inputmode: 'tel' });
+  const que = el('select', {}, el('option', { value: 'text' }, 'Text llegit per una veu'),
+    ...d.audios.map((x) => el('option', { value: `a:${x}` }, `Missatge gravat: ${x}`)),
+    real ? el('option', { value: 'real' }, 'Unir amb un número real') : null);
+  const veu = el('select', {}, el('option', { value: 'es' }, 'Castellà'), el('option', { value: 'ca' }, 'Català'), el('option', { value: 'en' }, 'Anglès'));
+  const text = el('textarea', { rows: 3, maxlength: 600 });
+  const lv = el('label', {}, 'Veu ', veu), lt = el('label', {}, 'Missatge (se sent dues vegades)', text);
+  const sync = () => { lv.hidden = lt.hidden = que.value !== 'text'; lr.hidden = que.value !== 'real'; };
+  que.addEventListener('change', sync); sync();
+  const truca = telBoto('Truca', (b) => {
+    const c = { accio: 'truca', a: telDestins(a.value), nom: nom.value.trim(), de: de.value.trim() };
+    if (que.value === 'text') Object.assign(c, { text: text.value, veu: veu.value });
+    else if (que.value === 'real') c.real = num.value.trim();
+    else c.audio = que.value.slice(2);
+    telAccio(b, c, que.value === 'real' ? 'La trucada al número real la cobra el teu proveïdor. Continuar?' : null);
+  }, 'primari');
+  const fitxer = el('input', { type: 'file', accept: 'audio/*' });
+  const [lg, gnom] = telCamp('Nom del missatge', { placeholder: 'benvinguda', maxlength: 40 });
+  const puja = telBoto('Desa el missatge', async (b) => {
+    const p = $('#tel-resultat');
+    if (!fitxer.files[0]) { p.className = 'error'; p.textContent = 'Tria un fitxer d\'àudio'; return; }
+    let wav;
+    try { wav = await telWav(fitxer.files[0]); } catch (e) {
+      p.className = 'error'; p.textContent = e.name === 'EncodingError' ? 'El navegador no entén aquest àudio' : e.message; return;
+    }
+    if (await telAccio(b, { accio: 'desa_audio', nom: gnom.value.trim(), wav })) carregaTel();
+  });
+  caixa.append(el('div', { class: 'fila' }, la, ln, ld), el('div', { class: 'fila' }, el('label', {}, 'Què sentirà ', que), lv, lr), lt,
+    el('div', { class: 'fila' }, truca, d.trucades ? punt('ok', `${d.trucades} trucades en curs`) : null),
+    el('h3', {}, 'Missatges gravats'),
+    ...d.audios.map((x) => el('div', { class: 'fila' }, el('span', { class: 'creix', 'data-sense-traduir': '' }, x), telBoto('Esborra', async (b) => {
+      if (await telAccio(b, { accio: 'esborra_audio', nom: x }, 'Esborrar aquest missatge gravat?')) carregaTel();
+    }))),
+    el('div', { class: 'fila' }, el('label', {}, 'Fitxer d\'àudio (fins a 60 s) ', fitxer), lg, puja));
+  return caixa;
+}
+function telReal(d) {
+  const t = d.troncal, caixa = el('section', { class: 'card' }, el('h2', {}, 'Números reals (troncal SIP)'));
+  if (d.centralita == null) { caixa.append(telInstalla('troncal SIP')); return caixa; }
+  const activa = el('input', { type: 'checkbox', role: 'switch', checked: !!t.activa });
+  const [l1, domini] = telCamp('Servidor SIP', { value: t.domini || '', placeholder: 'sip.proveidor.com' });
+  const [l2, usuari] = telCamp('Usuari', { value: t.usuari || '' });
+  const [l3, clau] = telCamp('Contrasenya', { type: 'password', autocomplete: 'new-password', placeholder: d.te_contrasenya ? 'desada; buida = la mateixa' : '' });
+  const [l4, proxy] = telCamp('Proxy (opcional)', { value: t.proxy || '' });
+  const [l5, pre] = telCamp('Prefixos permesos', { value: (t.prefixos || []).join(', '), placeholder: '+346, +347' }, 'creix');
+  const [l6, min] = telCamp('Durada màxima (minuts)', { type: 'number', min: 1, max: 120, value: t.minuts || 10 });
+  caixa.append(t.activa ? punt(d.registrada ? 'ok' : 'warn', d.registrada ? 'Registrada al proveïdor' : 'Sense registrar al proveïdor') : punt('', 'Desactivada'),
+    el('div', { class: 'fila' }, el('label', { class: 'interruptor' }, activa, ' Permetre trucades a números reals')),
+    el('div', { class: 'fila' }, l1, l2, l3, l4), el('div', { class: 'fila' }, l5, l6),
+    el('div', { class: 'fila' }, telBoto('Desa la troncal', async (b) => {
+      const c = activa.checked ? { accio: 'troncal', activa: true, domini: domini.value, usuari: usuari.value, contrasenya: clau.value, proxy: proxy.value, prefixos: telDestins(pre.value), minuts: min.value }
+        : { accio: 'troncal', activa: false };
+      clau.value = '';
+      if (await telAccio(b, c, activa.checked ? 'Les trucades a números reals tenen cost i la centralita es reinicia (talla les trucades en curs). Continuar?' : null)) setTimeout(carregaTel, 6000);
+    }, 'primari'), d.te_contrasenya ? telBoto('Oblida les credencials', async (b) => {
+      if (await telAccio(b, { accio: 'troncal', activa: false, oblida: true }, 'Esborrar les credencials i els desviaments?')) carregaTel();
+    }) : null));
+  if (!t.activa) return caixa;
+  const files = el('div');
+  const fila = (x = {}) => {
+    const [a1, de] = telCamp('Mòbil', { value: x.de || '', placeholder: '1004', list: 'tel-nums' });
+    const [a2, a] = telCamp('Desvia a', { value: x.a || '', placeholder: '+34600111222' });
+    const mode = el('select', {}, el('option', { value: 'no_contesta', selected: x.mode !== 'sempre' }, 'Si no contesta'), el('option', { value: 'sempre', selected: x.mode === 'sempre' }, 'Sempre'));
+    const f = el('div', { class: 'fila tel-desvio' }, a1, el('label', {}, 'Quan ', mode), a2, telBoto('Treu', () => f.remove()));
+    f.valor = () => ({ de: de.value.trim(), a: a.value.trim(), mode: mode.value });
+    return f;
+  };
+  files.append(...d.desviaments.map(fila));
+  caixa.append(el('h3', {}, 'Desviaments'), files, el('div', { class: 'fila' }, telBoto('Afegeix un desviament', () => files.append(fila())),
+    telBoto('Desa els desviaments', (b) => telAccio(b, { accio: 'desviaments', llista: [...files.children].map((f) => f.valor()) }, 'La centralita es reinicia i talla les trucades en curs. Continuar?'), 'primari')));
+  return caixa;
+}
+function telApk(d) {
+  const fes = (accio) => async (b) => { if (await telAccio(b, { accio })) carregaTel(); };
+  return el('section', { class: 'card' }, el('h2', {}, 'Aplicació mòbil SOM5G'),
+    d.apk_url ? [el('p', {}, 'Escaneja el codi amb un mòbil connectat a aquesta xarxa:'), el('img', { class: 'tel-qr', src: d.apk_qr, alt: 'Codi QR per baixar l\'aplicació' }),
+      el('p', {}, el('a', { href: d.apk_url, 'data-sense-traduir': '' }, d.apk_url))] : null,
+    d.apk ? nota(`APK del ${new Date(d.apk.data * 1000).toLocaleDateString()} · ${(d.apk.mida / 1e6).toFixed(1)} MB`) : null,
+    el('div', { class: 'fila' }, d.apk_url ? telBoto('Atura el servidor', fes('apk_atura')) : telBoto('Activa el servidor i el QR', fes('apk_activa'), 'primari'),
+      telBoto('Baixa l\'última versió', fes('apk_baixa'))));
+}
+async function carregaTel() {
+  const t = $('#tel-desti').value, cos = $('#tel-cos');
+  if (!t) return;
+  let d;
+  try { d = await api('GET', `/api/telefonia/${t}`); } catch (e) {
+    cos.replaceChildren(nota(e.message === 'no trobat' ? 'L\'agent d\'aquest equip no té telefonia: actualitza l\'agent.' : e.message)); return;
+  }
+  const llista = el('datalist', { id: 'tel-nums' });
+  const omple = () => llista.replaceChildren(...TEL_ABONATS.map((n) => el('option', { value: n })));
+  omple();
+  cos.replaceChildren(llista, telSms(d), telTrucades(d), telReal(d), telApk(d));
+  info('telefonia', 'ajuda', el('ul', {},
+    el('li', {}, 'El nom i el número que es mostren només valen dins la teva xarxa. Cap a números reals surt sempre el número del teu proveïdor.'),
+    el('li', {}, 'Els desviaments s\'apliquen a les trucades que fa la centralita (panell i telèfon del PC). Les trucades de mòbil a mòbil encara no es desvien.'),
+    el('li', {}, 'La troncal no serveix per trucar al 112 ni a cap número d\'emergències. Els 80x i 90x estan bloquejats i només hi pot haver una trucada real alhora.'),
+    el('li', {}, 'Posa també un límit de despesa al compte del proveïdor: si algú obté les credencials, les trucades les pagues tu.'),
+    el('li', {}, 'La contrasenya es desa només al core i no es torna a mostrar.')));
+  try {
+    const v = await api('GET', `/api/subs/${t}`);
+    TEL_ABONATS = [...new Set((v.subscriptors || []).flatMap((x) => x.msisdn || []))].sort(); omple();
+  } catch (_) { /* sense suggeriments */ }
+}
+$('#tel-refresca').addEventListener('click', carregaTel);
+$('#tel-desti').addEventListener('change', carregaTel);
 
 // ------------------------------------------------------------ streaming
 // El servidor MediaMTX és al costat del UPF (core o PC del UPF). Les càmeres hi publiquen i el

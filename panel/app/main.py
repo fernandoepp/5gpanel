@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
+import segno
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -851,6 +852,28 @@ async def post_streaming_whep(t: str, request: Request, s=Depends(current_user))
 
 
 # ---------------------------------------------------------------- terminals dins dels contenidors
+# ------------------------------------------------------------ telefonia (SMS, trucades, troncal, APK)
+TEL_CAMPS = ('accio', 'a', 'de', 'text', 'nom', 'veu', 'audio', 'real', 'wav', 'activa', 'oblida', 'domini',
+             'usuari', 'contrasenya', 'proxy', 'prefixos', 'minuts', 'llista')
+
+
+@app.get('/api/telefonia/{t}')
+async def get_telefonia(t: str, s=Depends(admin_read)):
+    _core_de(t)
+    d = await agent(t, 'GET', '/telefonia', s['user'], timeout=40.0)
+    if d.get('apk_url'):
+        d['apk_qr'] = segno.make(d['apk_url'], error='m').svg_data_uri(scale=6, border=4, dark='#000', light='#fff')
+    return d
+
+
+@app.post('/api/telefonia/{t}')
+async def post_telefonia(t: str, request: Request, s=Depends(admin)):
+    _core_de(t)
+    body = await request.json()                # l'agent ho valida tot
+    return await agent(t, 'POST', '/telefonia', s['user'], timeout=120.0,
+                       json={k: body[k] for k in TEL_CAMPS if k in body})
+
+
 @app.post('/api/terminal/{t}')
 async def post_terminal(t: str, request: Request, s=Depends(admin)):
     body = await request.json()

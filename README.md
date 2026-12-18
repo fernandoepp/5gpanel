@@ -287,6 +287,23 @@ Agente del core: `GET /upf`, `POST /upf {accio: separa|ajunta|auto}`, `GET /upfs
 Agente del UPF: `POST /upf_configura`, `GET /upf_estat`, `GET /upf_metriques`. Si `core5g.sh` se ejecuta con
 el extra «sense UPF», sigue funcionando: ajuntar desde el panel también quita sus marcas `# core5g: sense UPF`.
 
+## Telefonía: SMS, llamadas, números reales y APK (pestaña Telefonía)
+
+Extras opcionales del core. Se instalan con `sudo ./core5g.sh` > Core > **Instalar extras**, también
+más adelante y sobre un core en marcha (`scripts/install_extres.sh sms|centralita|troncal|apk|tot`).
+
+- **SMS**: cola del SMSC de Kamailio; salen en menos de 30 s. Hasta 160 caracteres, sin acentos.
+- **Llamadas**: centralita Asterisk (carpeta `centralita/`, contenedor aparte) con voz sintética o audio
+  subido, y el nombre y el número que se muestran.
+- **Números reales**: troncal SIP de un proveedor, desactivada por defecto. La contraseña se guarda solo
+  en el core (`/var/lib/agent5g/telefonia`, root 0600) y nunca vuelve al panel. Solo prefijos permitidos,
+  una llamada a la vez y con duración máxima; 80x y 90x bloqueados. **No sirve para el 112.** Pon además un
+  límite de gasto en el proveedor.
+- **Desvíos**: valen para las llamadas que hace la centralita. Los de móvil a móvil necesitan cambiar el
+  enrutado de Kamailio y están pendientes.
+- **APK**: el agente sirve `http://<IP del core>:8480/som5g.apk` y el panel enseña el QR. HTTP sin cifrar,
+  solo en la red local; con ufw activo: `sudo ufw allow 8480/tcp`.
+
 ## Streaming de vídeo (pestaña Streaming, en pruebas)
 
 Un servidor MediaMTX (contenedor `streaming5g`, imagen `bluenviron/mediamtx:1.21.4`) al lado del UPF.

@@ -31,6 +31,7 @@
       <button data-tab="parametres"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></svg><span>Paràmetres</span></button>
       <button data-tab="upf"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01M12 10v4" /></svg><span>UPF</span></button>
       <button data-tab="subs" data-admin><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2" /><path d="M3 20c.6-3.5 3-5.5 6-5.5s5.4 2 6 5.5M16 4.5a3.2 3.2 0 0 1 0 6.4M18 14.8c1.7.7 2.7 2.5 3 5.2" /></svg><span>Abonats i VoIP</span></button>
+      <button data-tab="telefonia" data-admin><svg viewBox="0 0 24 24"><path d="M6.5 3.5h3l1.5 4-2 1.5a11 11 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2z" /></svg><span>Telefonia</span></button>
       <button data-tab="historial"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4M12 8v4l3 2" /></svg><span>Còpies i auditoria</span></button>
     </div>
     <div class="grup-nav">
@@ -148,6 +149,17 @@
     </section>
     <div id="sub-voipdep"></div>
     <div id="sub-voip"></div>
+    <footer class="info-pag" hidden><h2>Informació</h2><div class="info-cos"></div></footer>
+  </section>
+
+  <section id="tab-telefonia" class="tab" hidden>
+    <header class="cap-pag"><p class="seccio">Gestió</p><h1>Telefonia</h1><p>SMS i trucades des del core, números reals i descàrrega de l'aplicació mòbil.</p></header>
+    <div class="barra">
+      <label>Core <select id="tel-desti"></select></label>
+      <button type="button" id="tel-refresca">Actualitza</button>
+    </div>
+    <p id="tel-resultat" role="status"></p>
+    <div id="tel-cos"></div>
     <footer class="info-pag" hidden><h2>Informació</h2><div class="info-cos"></div></footer>
   </section>
 

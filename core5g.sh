@@ -23,7 +23,9 @@
 #   3) Instalar
 #   4) Información de los programas que se instalan
 #   5) Desinstalar: agente del core, panel web, agente de la radio o UPF (los que elijas)
-#   6) Cancelar
+#   6) Instalar extras: SMS, centralita, números reales y APK con QR. También más adelante,
+#      sobre un core ya instalado (solo instala lo que falta; no toca el resto)
+#   7) Cancelar
 #
 # Instalar solo instala lo que falta: si el agente o el panel ya están, no se tocan
 # (para poner la versión nueva: 5) Desinstalar y después 3) Instalar; o --forzar).
@@ -551,6 +553,35 @@ menu_desinstalar() {
     [[ -z "$tmp" ]] || rm -rf "$tmp"
 }
 
+# --- extras -------------------------------------------------------------------
+# Funciones opcionales sobre un core ya instalado con agente: scripts/install_extres.sh
+menu_extras() {
+    local opc que
+    if [[ ! -f /etc/agent5g/agent5g.json ]]; then
+        echo "   Primero instala el core con panel5g (opciones 2 y 3); después vuelve aquí."
+        return 0
+    fi
+    obtenir_codi_instal
+    while true; do
+        echo
+        echo "--- 6) Instalar extras ---"
+        bash "$CODI_DIR/scripts/install_extres.sh" estat || return 0
+        echo "   a) SMS desde el core"
+        echo "   b) Centralita: llamadas con mensaje desde el core (compila 30-60 min la primera vez)"
+        echo "   c) Troncal SIP: llamadas y desvíos a números reales (incluye la centralita)"
+        echo "   d) APK de SOM5G: servidor local y QR"
+        echo "   e) Todo"
+        echo "   f) Volver"
+        preguntar "Opción" opc
+        case "$opc" in
+            a) que=sms ;; b) que=centralita ;; c) que=troncal ;; d) que=apk ;; e) que=tot ;;
+            f) return 0 ;;
+            *) echo "   Opción no válida."; continue ;;
+        esac
+        bash "$CODI_DIR/scripts/install_extres.sh" "$que" || avis "no se ha podido completar"
+    done
+}
+
 # --- menú principal -----------------------------------------------------------
 menu_principal() {
     local opc
@@ -576,7 +607,8 @@ menu_principal() {
         echo " 3) Instalar"
         echo " 4) Información de los programas que se instalan"
         echo " 5) Desinstalar (agente, panel, radio, UPF)"
-        echo " 6) Cancelar"
+        echo " 6) Instalar extras (SMS, centralita, números reales, APK con QR)"
+        echo " 7) Cancelar"
         preguntar "Opción" opc
         case "$opc" in
             1) menu_xarxa ;;
@@ -592,7 +624,8 @@ menu_principal() {
                 si_no "¿Continuar?" && return 0 ;;
             4) menu_info ;;
             5) menu_desinstalar ;;
-            6) echo "Cancelado."; exit 0 ;;
+            6) menu_extras ;;
+            7) echo "Cancelado."; exit 0 ;;
             *) echo "   Opción no válida." ;;
         esac
     done

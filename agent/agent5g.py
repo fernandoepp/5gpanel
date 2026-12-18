@@ -18,6 +18,9 @@ permès. Només sap fer operacions d'una llista blanca:
   POST /subs                   -> {"accio": "desa", "nou": bool, "sub": {...}} | {"accio": "esborra", "imsi"}
   GET  /voip                   -> estat VoIP (PyHSS) per IMSI, amb avisos de coherència
   POST /voip                   -> {"accio": "alta", "imsi", "msisdn"} | {"accio": "baixa", "imsi"}
+  GET  /telefonia              -> (core) estat de SMS, centralita, troncal SIP i servidor de l'APK
+  POST /telefonia              -> {"accio": "sms"|"truca"|"desa_audio"|"esborra_audio"|"troncal"|
+                                  "desviaments"|"apk_activa"|"apk_atura"|"apk_baixa", ...}
   GET  /voip/desplegament      -> contenidors IMS (Kamailio, PyHSS, MySQL...), imatges i feina en curs
   POST /voip/desplegament      -> {"accio": "activa"|"desactiva"}: up/stop dels serveis IMS en segon
                                   pla. En activar, baixa la darrera versió dels fitxers IMS del repositori
@@ -61,13 +64,16 @@ Només fa servir la biblioteca estàndard de Python (>= 3.8), per instal·lar-lo
 sense pip al host. Mai crida cap shell: tots els subprocessos van amb llista d'arguments.
 """
 import argparse
+import base64
 import datetime as dt
 import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -4234,6 +4240,385 @@ def upf_propi_estat():
             'metriques': upf_metriques(u['upf_ip']) if _upf_corrent() else None}
 
 
+# ---------------------------------------------------------------- telefonia (extres del core)
+# SMS pel SMSC de Kamailio, trucades amb missatge per la centralita Asterisk, troncal SIP cap a
+# números reals i servidor local de l'APK de SOM5G. S'instal·la amb scripts/install_extres.sh.
+# La contrasenya de la troncal es desa només aquí (TEL_DIR, root 0600) i no surt mai de l'agent.
+TEL_DIR = '/var/lib/agent5g/telefonia'
+TEL_LOCK = threading.Lock()
+TEL_PORT = 8480
+TEL_APK_URL = 'https://github.com/fernandoepp/5gpanel/releases/download/som5g-latest/som5g.apk'
+TEL_MAX_BODY = 6 * 1024 * 1024               # un missatge gravat de fins a 60 s en base64
+TEL_NUM = re.compile(r'[0-9]{1,15}')
+TEL_REAL = re.compile(r'\+?[0-9]{9,15}')
+TEL_NOM = re.compile(r'[A-Za-z0-9 ._-]{1,30}')
+TEL_AUDIO = re.compile(r'[A-Za-z0-9_-]{1,40}')
+TEL_HOST = re.compile(r'(?=.{1,120}$)[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{2,5})?')
+TEL_WEB = {'srv': None}
+
+
+def _tel_cami(*p):
+    return os.path.join(TEL_DIR, *p)
+
+
+def tel_cfg():
+    try:
+        with open(_tel_cami('config.json'), encoding='utf-8') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def _tel_escriu(nom, dades):
+    f = _tel_cami(nom)
+    os.makedirs(os.path.dirname(f), mode=0o700, exist_ok=True)
+    fd = os.open(f + '.nou', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'wb') as fh:
+        fh.write(dades if isinstance(dades, bytes) else dades.encode())
+    os.replace(f + '.nou', f)
+
+
+def _tel_desa(c):
+    _tel_escriu('config.json', json.dumps(c, indent=2, ensure_ascii=False))
+
+
+def _tel_exec(cont, ordre, entrada='', timeout=40):
+    p = subprocess.run([CFG['docker_bin'], 'exec', '-i', cont, *ordre], timeout=timeout,
+                       input=entrada if isinstance(entrada, bytes) else entrada.encode(),
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return p.returncode, p.stdout.decode('utf-8', 'replace')
+
+
+def _tel_cont(nom):
+    rc, out = run([CFG['docker_bin'], 'inspect', '-f', '{{.State.Running}}', nom])
+    return None if rc else out.strip() == 'true'
+
+
+def _tel_destins(v, rx=TEL_NUM):
+    v = v if isinstance(v, list) else [v]
+    v = list(dict.fromkeys(str(x).strip() for x in v))
+    if not 1 <= len(v) <= 10 or not all(rx.fullmatch(x) for x in v):
+        raise ValueError('destinataris invàlids: d\'1 a 10 números, només xifres')
+    return v
+
+
+def _tel_sql(sql):
+    rc, out = _tel_exec('smsc', ['sh', '-c', 'mysql -N -h"$MYSQL_IP" -usmsc -pheslo smsc'], sql)
+    if rc:
+        raise ValueError('el servei de SMS (smsc) no respon')
+    return [x for x in out.splitlines() if 'Using a password' not in x]
+
+
+def tel_sms(d):
+    de, text = str(d.get('de') or '1000'), str(d.get('text') or '')
+    desti = _tel_destins(d.get('a'))
+    if not TEL_NUM.fullmatch(de):
+        raise ValueError('remitent invàlid: només xifres')
+    if not re.fullmatch(r'[ -~]{1,160}', text):
+        raise ValueError('el text ha de tenir d\'1 a 160 caràcters, sense accents, ñ ni emojis')
+    if not _tel_cont('smsc'):
+        raise ValueError('el servei de SMS (smsc) està aturat: activa la telefonia')
+    _tel_sql(''.join('INSERT INTO messages (caller,callee,text,dcs,valid) VALUES '
+                     f"('{de}','{a}',CONVERT(X'{text.encode().hex()}' USING utf8mb4),0,NOW());\n" for a in desti))
+    return {'ok': True, 'missatge': 'SMS a la cua: surt en menys de 30 segons'}
+
+
+def tel_real_ok(num, t):
+    """El número real és d'un prefix permès i no és d'emergències ni de tarificació especial."""
+    if not t or not t.get('activa'):
+        raise ValueError('la troncal SIP no està activada')
+    if not TEL_REAL.fullmatch(num):
+        raise ValueError('número real invàlid: de 9 a 15 xifres (amb + si cal)')
+    if not any(num.startswith(p) for p in t['prefixos']) or re.match(r'(\+34|0034)?[89]0', num):
+        raise ValueError('aquest número no és dins dels prefixos permesos')
+    return num
+
+
+def tel_truca(d):
+    if not _tel_cont('centralita'):
+        raise ValueError('la centralita està aturada o no està instal·lada')
+    desti, nom, de = _tel_destins(d.get('a')), str(d.get('nom') or 'Centralita'), str(d.get('de') or '1000')
+    if not TEL_NOM.fullmatch(nom):
+        raise ValueError('nom invàlid: lletres sense accents, xifres i espais, fins a 30')
+    if not TEL_NUM.fullmatch(de):
+        raise ValueError('número d\'origen invàlid: només xifres')
+    ident = f'tts_{int(time.time() * 1000)}'
+    ctx, ext, so = 'aviso', 's', ident
+    if d.get('real'):                         # truca al mòbil i, quan contesta, l'uneix amb un número real
+        ctx, ext = 'real', tel_real_ok(str(d['real']).strip(), tel_cfg().get('troncal'))
+    elif d.get('audio'):
+        so = str(d['audio'])
+        if not TEL_AUDIO.fullmatch(so) or not os.path.isfile(_tel_cami('avisos', so + '.wav16')):
+            raise ValueError('aquest missatge gravat no existeix')
+    else:
+        text = ' '.join(str(d.get('text') or '').split())
+        if not 1 <= len(text) <= 600:
+            raise ValueError('el missatge ha de tenir d\'1 a 600 caràcters')
+        veu = d.get('veu') if d.get('veu') in ('es', 'ca', 'en') else 'es'
+        for f in os.listdir(_tel_cami('avisos')):     # veu sintètica de fa més d'un dia
+            if f.startswith('tts_') and time.time() - os.path.getmtime(_tel_cami('avisos', f)) > 86400:
+                os.unlink(_tel_cami('avisos', f))
+        rc, out = _tel_exec('centralita', ['sh', '-c', f'espeak-ng -v {veu} -s 140 --stdin -w /tmp/{ident}.wav && '
+                            f'sox -G /tmp/{ident}.wav -r 16000 -c 1 -b 16 -t wav /avisos/{ident}.wav16; '
+                            f'r=$?; rm -f /tmp/{ident}.wav; exit $r'], text)
+        if rc:
+            raise ValueError('no s\'ha pogut generar la veu')
+    for n in desti:
+        fitxer = (f'Channel: Local/{n}@moviles/n\nCallerID: "{nom}" <{de}>\nMaxRetries: 0\nWaitTime: 100\n'
+                  f'Context: {ctx}\nExtension: {ext}\nPriority: 1\nSetvar: AVISO=/avisos/{so}\n')
+        rc, _ = _tel_exec('centralita', ['sh', '-c', f'cat > /tmp/{ident}.{n} && '
+                          f'mv /tmp/{ident}.{n} /var/spool/asterisk/outgoing/'], fitxer)
+        if rc:
+            raise ValueError('la centralita no ha acceptat la trucada')
+    return {'ok': True, 'missatge': f'Trucant a {", ".join(desti)}'}
+
+
+def tel_audio(d):
+    nom = str(d.get('nom') or '')
+    if not TEL_AUDIO.fullmatch(nom) or nom.startswith('tts_'):
+        raise ValueError('nom del missatge invàlid: lletres sense accents, xifres, - i _')
+    f = _tel_cami('avisos', nom + '.wav16')
+    if d.get('accio') == 'esborra_audio':
+        if os.path.isfile(f):
+            os.unlink(f)
+        return {'ok': True, 'missatge': 'Missatge esborrat'}
+    dades = base64.b64decode(str(d.get('wav') or ''), validate=True)
+    # WAV PCM de 16 bits, mono, 16 kHz: el genera el navegador
+    if len(dades) < 1000 or dades[:4] != b'RIFF' or dades[8:16] != b'WAVEfmt ' or dades[20:36] != \
+            struct.pack('<HHIIHH', 1, 1, 16000, 32000, 2, 16):
+        raise ValueError('àudio invàlid')
+    _tel_escriu(os.path.join('avisos', nom + '.wav16'), dades)
+    return {'ok': True, 'missatge': 'Missatge desat'}
+
+
+def tel_troncal_conf(c):
+    """Fitxers d'Asterisk de la troncal (pjsip i extensions). Sense troncal activa, buits."""
+    t = c.get('troncal') or {}
+    if not t.get('activa'):
+        return '; troncal desactivada\n', '; troncal desactivada\n'
+    h, u = t['domini'], t['usuari']
+    clau = t['contrasenya'].replace(';', '\\;')          # ";" és comentari a Asterisk
+    px = f'outbound_proxy=sip:{t["proxy"]}\\;lr\n' if t.get('proxy') else ''
+    pj = ('[troncal]\ntype=registration\ntransport=udp\noutbound_auth=troncal\n'
+          f'server_uri=sip:{h}\nclient_uri=sip:{u}@{h}\nretry_interval=60\nforbidden_retry_interval=600\n{px}\n'
+          f'[troncal]\ntype=auth\nauth_type=userpass\nusername={u}\npassword={clau}\n\n'
+          f'[troncal]\ntype=aor\ncontact=sip:{h}\n\n'
+          '[troncal]\ntype=endpoint\ntransport=udp\ncontext=entrada\ndisallow=all\nallow=alaw,ulaw\n'
+          f'outbound_auth=troncal\naors=troncal\nfrom_user={u}\nfrom_domain={h.split(":")[0]}\n{px}'
+          'direct_media=no\nrtp_symmetric=yes\nforce_rport=yes\ntimers=no\n')
+    ex = ['[real]']
+    for p in t['prefixos']:
+        ex += [f'exten => _{p}!,1,Set(N=${{FILTER(+0-9,${{EXTEN}})}})',
+               ' same => n,Set(GROUP(troncal)=1)',
+               ' same => n,GotoIf($[${GROUP_COUNT(1@troncal)} > 1]?ple)',
+               f' same => n,Set(CALLERID(all)=<{u}>)',
+               f' same => n,Dial(PJSIP/${{N}}@troncal,60,S({t["minuts"] * 60}))',
+               ' same => n,Hangup()', ' same => n(ple),Hangup(34)']
+    for p in ('80', '90'):                    # tarificació especial: mai
+        ex += [f'exten => _{x}{p}!,1,Hangup(21)' for x in ('', '+34', '0034')]
+    for mode, ctx in (('sempre', 'desvio-siempre'), ('no_contesta', 'desvio-nocontesta')):
+        ex.append(f'[{ctx}]')
+        ex += [f'exten => {x["de"]},1,Goto(real,{x["a"]},1)' for x in c.get('desviaments', []) if x['mode'] == mode]
+    return pj, '\n'.join(ex) + '\n'
+
+
+def _tel_aplica(c):
+    pj, ex = tel_troncal_conf(c)
+    _tel_desa(c)
+    _tel_escriu('conf/pjsip_troncal.conf', pj)
+    _tel_escriu('conf/ext_troncal.conf', ex)
+    if _tel_cont('centralita') is not None:
+        rc, _ = run([CFG['docker_bin'], 'restart', '-t', '2', 'centralita'], timeout=60)
+        if rc:
+            raise ValueError('desat, però la centralita no s\'ha pogut reiniciar')
+
+
+def tel_troncal(d):
+    c = tel_cfg()
+    vell = c.get('troncal') or {}
+    if not d.get('activa'):
+        c['troncal'] = {**vell, 'activa': False}
+        if d.get('oblida'):
+            c['troncal'], c['desviaments'] = {}, []
+        _tel_aplica(c)
+        return {'ok': True, 'missatge': 'Troncal desactivada'}
+    t = {k: str(d.get(k) or '').strip() for k in ('domini', 'usuari', 'proxy')}
+    t['contrasenya'] = str(d.get('contrasenya') or '')
+    if not t['contrasenya'] and (t['domini'], t['usuari'], t['proxy']) == tuple(
+            vell.get(k) for k in ('domini', 'usuari', 'proxy')):
+        t['contrasenya'] = vell.get('contrasenya') or ''     # buida = la mateixa, només amb el mateix servidor
+    if not TEL_HOST.fullmatch(t['domini']) or (t['proxy'] and not TEL_HOST.fullmatch(t['proxy'])):
+        raise ValueError('domini o proxy invàlid')
+    if not re.fullmatch(r'[A-Za-z0-9+._-]{1,64}', t['usuari']):
+        raise ValueError('usuari SIP invàlid')
+    if not re.fullmatch(r'[!-~]{4,128}', t['contrasenya']):
+        raise ValueError('contrasenya buida o invàlida')
+    pre = d.get('prefixos') or []
+    pre = [str(p).strip() for p in pre if str(p).strip()] if isinstance(pre, list) else []
+    # un prefix curt o que comenci com un número d'emergències (112, 091...) no es permet
+    if not 1 <= len(pre) <= 10 or not all(re.fullmatch(r'\+[1-9][0-9]{1,14}|00[1-9][0-9]{1,12}|[6-9][0-9]{0,14}', p)
+                                          and not re.match(r'(\+34|0034)?[89]0', p) for p in pre):
+        raise ValueError('prefixos invàlids: d\'1 a 10, per exemple +346 o +349 (sense 80x ni 90x)')
+    try:
+        t['minuts'] = int(d.get('minuts') or 10)
+    except (TypeError, ValueError):
+        t['minuts'] = 0
+    if not 1 <= t['minuts'] <= 120:
+        raise ValueError('la durada màxima ha de ser d\'1 a 120 minuts')
+    t.update({'prefixos': pre, 'activa': True})
+    c['troncal'] = t
+    c['desviaments'] = [x for x in c.get('desviaments', []) if any(x['a'].startswith(p) for p in pre)]
+    _tel_aplica(c)
+    return {'ok': True, 'missatge': 'Troncal desada: mira si surt com a registrada'}
+
+
+def tel_desviaments(d):
+    c, nous = tel_cfg(), []
+    ll = d.get('llista')
+    if not isinstance(ll, list) or len(ll) > 50:
+        raise ValueError('llista de desviaments invàlida')
+    for x in ll:
+        if x.get('mode') not in ('sempre', 'no_contesta'):
+            raise ValueError('mode de desviament invàlid')
+        nous.append({'de': _tel_destins(x.get('de'))[0], 'mode': x['mode'],
+                     'a': tel_real_ok(str(x.get('a') or '').strip(), c.get('troncal'))})
+    if len({x['de'] for x in nous}) != len(nous):
+        raise ValueError('cada número només pot tenir un desviament')
+    c['desviaments'] = nous
+    _tel_aplica(c)
+    return {'ok': True, 'missatge': 'Desviaments desats'}
+
+
+class TelApk(BaseHTTPRequestHandler):
+    """HTTP pla, només lectura i només dos camins: la pàgina i l'APK."""
+    server_version, sys_version, timeout = 'som5g', '', 60
+
+    def do_GET(self):
+        f = _tel_cami('som5g.apk')
+        if self.path == '/som5g.apk' and os.path.isfile(f):
+            with open(f, 'rb') as fh:
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/vnd.android.package-archive')
+                self.send_header('Content-Disposition', 'attachment; filename="som5g.apk"')
+                self.send_header('Content-Length', str(os.fstat(fh.fileno()).st_size))
+                self.end_headers()
+                shutil.copyfileobj(fh, self.wfile)
+            return
+        ok = self.path == '/'
+        cos = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+               '<title>SOM5G</title><body style="font:1.1rem system-ui;margin:2rem"><h1>SOM5G</h1>'
+               '<p><a href="/som5g.apk">Descargar la aplicación (APK)</a></p>' if ok else 'no').encode()
+        self.send_response(200 if ok else 404)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(cos)))
+        self.end_headers()
+        self.wfile.write(cos)
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def tel_web(activa):
+    if TEL_WEB['srv'] and not activa:
+        TEL_WEB['srv'].shutdown()
+        TEL_WEB['srv'].server_close()
+        TEL_WEB['srv'] = None
+    elif activa and not TEL_WEB['srv']:
+        s = ThreadingHTTPServer((ip_lan(), TEL_PORT), TelApk)
+        s.daemon_threads = True
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        TEL_WEB['srv'] = s
+
+
+def tel_web_arrenca():
+    try:
+        tel_web(bool(tel_cfg().get('apk')))
+    except Exception as e:  # noqa: BLE001
+        print(f'agent5g: el servidor de l\'APK no arrenca ({type(e).__name__})', flush=True)
+
+
+def tel_baixa_apk():
+    os.makedirs(TEL_DIR, mode=0o700, exist_ok=True)
+    nou, n = _tel_cami('som5g.apk.nou'), 0
+    try:
+        with urllib.request.urlopen(TEL_APK_URL, timeout=30) as r, open(nou, 'wb') as f:
+            while True:
+                b = r.read(1 << 16)
+                if not b:
+                    break
+                n += len(b)
+                if n > 150 << 20:
+                    raise ValueError('l\'APK és massa gran')
+                f.write(b)
+        with open(nou, 'rb') as f:
+            if n < 100000 or f.read(4) != b'PK\x03\x04':
+                raise ValueError('el fitxer baixat no és un APK')
+    except OSError:
+        raise ValueError('no s\'ha pogut baixar l\'APK de GitHub (hi ha internet?)')
+    os.replace(nou, _tel_cami('som5g.apk'))
+
+
+def tel_apk(d):
+    acc, c = d.get('accio'), tel_cfg()
+    if acc == 'apk_baixa' or (acc == 'apk_activa' and not os.path.isfile(_tel_cami('som5g.apk'))):
+        tel_baixa_apk()
+    if acc != 'apk_baixa':
+        c['apk'] = acc == 'apk_activa'
+        try:
+            tel_web(c['apk'])
+        except OSError:
+            raise ValueError(f'el port {TEL_PORT} està ocupat')
+        _tel_desa(c)
+    return {'ok': True, 'missatge': {'apk_activa': 'Servidor de descàrrega en marxa', 'apk_atura':
+                                     'Servidor de descàrrega aturat', 'apk_baixa': 'APK actualitzat'}[acc]}
+
+
+TEL_ACCIONS = {'sms': tel_sms, 'truca': tel_truca, 'desa_audio': tel_audio, 'esborra_audio': tel_audio,
+               'troncal': tel_troncal, 'desviaments': tel_desviaments,
+               'apk_activa': tel_apk, 'apk_atura': tel_apk, 'apk_baixa': tel_apk}
+
+
+def tel_accio(d):
+    fn = TEL_ACCIONS.get(d.get('accio'))
+    if not fn:
+        raise ValueError('acció invàlida')
+    with TEL_LOCK:
+        return fn(d)
+
+
+def tel_estat():
+    c = tel_cfg()
+    t, cen, sms = c.get('troncal') or {}, _tel_cont('centralita'), _tel_cont('smsc')
+    r = {'sms': sms, 'centralita': cen, 'cua_sms': None, 'trucades': None, 'registrada': None,
+         'troncal': {k: t.get(k) for k in ('activa', 'domini', 'usuari', 'proxy', 'prefixos', 'minuts')},
+         'te_contrasenya': bool(t.get('contrasenya')), 'desviaments': c.get('desviaments') or [], 'apk': None}
+    if sms:
+        try:
+            r['cua_sms'] = int(_tel_sql('SELECT COUNT(*) FROM messages;')[0])
+        except (ValueError, IndexError):
+            pass
+    if cen:
+        _, out = _tel_exec('centralita', ['asterisk', '-rx', 'core show channels count'])
+        m = re.search(r'(\d+) active call', out)
+        r['trucades'] = int(m.group(1)) if m else None
+        if t.get('activa'):
+            _, out = _tel_exec('centralita', ['asterisk', '-rx', 'pjsip show registrations'])
+            r['registrada'] = bool(re.search(r'troncal/.*\sRegistered', out))
+    try:
+        r['audios'] = sorted(f[:-6] for f in os.listdir(_tel_cami('avisos'))
+                             if f.endswith('.wav16') and not f.startswith(('tts_', 'aviso_')))
+    except OSError:
+        r['audios'] = []
+    try:
+        st = os.stat(_tel_cami('som5g.apk'))
+        r['apk'] = {'mida': st.st_size, 'data': int(st.st_mtime)}
+    except OSError:
+        pass
+    if TEL_WEB['srv']:
+        r['apk_url'] = f'http://{TEL_WEB["srv"].server_address[0]}:{TEL_PORT}/som5g.apk'
+    return r
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'agent5g'
     timeout = 30
@@ -4268,7 +4653,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def body(self):
         n = int(self.headers.get('Content-Length') or 0)
-        if n > MAX_BODY:
+        if n > (TEL_MAX_BODY if self.path == '/telefonia' else MAX_BODY):
             raise ValueError('cos massa gran')
         data = self.rfile.read(n) if n else b'{}'
         return json.loads(data or b'{}')
@@ -4448,6 +4833,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, streaming_estat())
                 except LookupError:
                     self.send_json(404, {'error': 'streaming no permès en aquest equip'})
+            elif url.path == '/telefonia':
+                if CFG.get('role') != 'core':
+                    self.send_json(404, {'error': 'la telefonia només és al core'})
+                else:
+                    self.send_json(200, tel_estat())
             elif url.path == '/ueransim':
                 try:
                     self.send_json(200, uer_estat())
@@ -4507,6 +4897,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, terminal(data, cn, user))
                 except LookupError:
                     self.send_json(404, {'error': 'terminals desactivats en aquest equip'})
+                return
+            if path == '/telefonia':
+                if CFG.get('role') != 'core':
+                    self.send_json(404, {'error': 'la telefonia només és al core'})
+                    return
+                r = tel_accio(data)
+                # ni textos, ni àudios, ni credencials a l'auditoria
+                audit(cn, user, f'telefonia-{data.get("accio")}',
+                      {k: data[k] for k in ('a', 'de', 'nom', 'real', 'activa') if k in data})
+                self.send_json(200, r)
                 return
             if path == '/ueransim':
                 try:
@@ -4977,6 +5377,8 @@ def main():
                          args=(enl.get('listen') or '0.0.0.0', int(enl.get('port') or ENLLAC_PORT))).start()
     threading.Thread(target=streaming_al_dia, daemon=True).start()
     threading.Thread(target=_term_neteja, daemon=True).start()
+    if CFG.get('role') == 'core':
+        threading.Thread(target=tel_web_arrenca, daemon=True).start()
     if CFG.get('core'):                       # ràdio: truca al core
         enllac_radio()
     if not CFG['listen']:                     # no escolta cap port: només l'enllaç
