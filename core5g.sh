@@ -1929,6 +1929,7 @@ resum_ueransim() {   # resum_ueransim [IP de la UPF en la red de los móviles]
     info "   ping a la UPF:   docker exec nr_ue ping -I uesimtun0 -c 4 $upf"
     info "   ping a internet: docker exec nr_ue ping -I uesimtun0 -c 4 8.8.8.8"
     info "   iperf3:          docker exec -d upf iperf3 -s   y después   docker exec nr_ue iperf3 -c $upf -B $ip"
+    info "   (la IP del móvil puede cambiar al volver a registrarse: docker exec nr_ue ip -4 addr show uesimtun0)"
     info "   UPF -> móvil:    docker exec upf ping -c 4 $ip"
 }
 
