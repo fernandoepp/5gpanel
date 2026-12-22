@@ -4,7 +4,8 @@
 #   1) Core   núcleo 5G (Open5GS / docker_open5gs) y, si quieres, agente y panel web
 #   2) Radio  gNodeB ocudu (scripts/install_radio.sh) y, si quieres, su agente del panel
 #   3) UPF    UPF separado del core (scripts/install_upf.sh) y, si quieres, su agente
-#   4) Desinstalar (agente, panel, radio, UPF)
+#   4) UERANSIM  gNB y móvil 5G simulados (herlesupreeth) contra un core de otro PC
+#   5) Desinstalar (agente, panel, radio, UPF)
 #
 # Uso:
 #   sudo ./core5g.sh
@@ -19,7 +20,9 @@
 #   2) Seleccionar la versión:
 #        prueba    proyectos de prueba del Drive, con abonados: normal, VoIP o roaming
 #        genérica  repositorio oficial herlesupreeth/docker_open5gs: normal o VoIP,
-#                  con los extras "sin UPF" (UPF remoto) y "panel5g" (agente + panel web)
+#                  con los extras "sin UPF" (UPF remoto), "panel5g" (agente + panel web)
+#                  y "UERANSIM" (gNB y móvil simulados en este PC: ~/core5g/ueransim con
+#                  ueransim.yaml y .env, y el móvil dado de alta como abonado)
 #   3) Instalar
 #   4) Información de los programas que se instalan
 #   5) Desinstalar: agente del core, panel web, agente de la radio o UPF (los que elijas)
@@ -180,6 +183,7 @@ UPF_REMOT=""       # IP del PC donde está el UPF remoto
 PANELL_JA_HI_ERA=0
 AMB_PANELL=0       # 1 = instalar panel5g (agente del core + panel web)
 PANELL_HASH=""     # hash scrypt de la contraseña de admin del panel (nunca la contraseña)
+AMB_UERANSIM=0     # 1 = gNB y móvil simulados (UERANSIM de herlesupreeth) contra este core
 XARXA="actual"     # actual (no se toca) | fixa (netplan)
 IFACE=""; CIDR=""; GW=""
 R_PLMN=""; P_PLMN=(); P_IP=()
@@ -191,7 +195,7 @@ desar_config() {
         echo "# Configuración de core5g.sh ($(date '+%F %T'))"
         USUARI_DESAT="$USUARI"
         declare -p MODE SUBVERSIO XARXA IFACE CIDR GW R_PLMN P_PLMN P_IP ORIGEN_LOCAL FORCAR USUARI_DESAT MYSQL_PASS \
-                   PANELL_LOCAL AMB_PANELL SENSE_UPF UPF_REMOT PANELL_HASH \
+                   PANELL_LOCAL AMB_PANELL SENSE_UPF UPF_REMOT PANELL_HASH AMB_UERANSIM \
             | sed 's/^declare -\([a-zA-Z-]*\) /declare -g\1 /; s/^declare -g- /declare -g /'
     ) > "$CONF"
     chmod 600 "$CONF"   # contiene el hash de la contraseña del panel
@@ -205,7 +209,7 @@ carregar_config() {
     # Las opciones de la línea de órdenes mandan sobre las guardadas
     [[ -z "$cli_panell" ]] || PANELL_LOCAL="$cli_panell"
     # Configuraciones de una versión anterior del script: no tenían los extras
-    : "${AMB_PANELL:=0}" "${PANELL_LOCAL:=}" "${SENSE_UPF:=0}" "${UPF_REMOT:=}" "${PANELL_HASH:=}"
+    : "${AMB_PANELL:=0}" "${PANELL_LOCAL:=}" "${SENSE_UPF:=0}" "${UPF_REMOT:=}" "${PANELL_HASH:=}" "${AMB_UERANSIM:=0}"
     # La variable de entorno manda sobre la contraseña guardada
     [[ -z "${CORE5G_MYSQL_PASS:-}" ]] || MYSQL_PASS="$CORE5G_MYSQL_PASS"
 }
@@ -235,7 +239,7 @@ definir_versio() {
         *) error "versión desconocida: '$MODE'" ;;
     esac
     # Los extras solo existen en la genérica
-    if [[ "$MODE" != generica ]]; then SENSE_UPF=0; AMB_PANELL=0; fi
+    if [[ "$MODE" != generica ]]; then SENSE_UPF=0; AMB_PANELL=0; AMB_UERANSIM=0; fi
     (( ! NO_PANELL_CLI )) || AMB_PANELL=0
     DESTI="$BASE/$MODE"
     NOU="$DESTI.nou"
@@ -256,6 +260,7 @@ text_extres() {
     local t=""
     (( SENSE_UPF )) && t+=" + sin UPF (UPF remoto en $UPF_REMOT)"
     (( AMB_PANELL )) && t+=" + panel5g"
+    (( AMB_UERANSIM )) && t+=" + UERANSIM"
     echo "$t"
 }
 
@@ -397,7 +402,7 @@ menu_prova() {
         c) demanar_roaming; MODE="roaming" ;;
         *) return 1 ;;
     esac
-    SUBVERSIO=""; SENSE_UPF=0; UPF_REMOT=""; AMB_PANELL=0
+    SUBVERSIO=""; SENSE_UPF=0; UPF_REMOT=""; AMB_PANELL=0; AMB_UERANSIM=0
 }
 
 demanar_roaming() {
@@ -478,6 +483,11 @@ menu_generica() {
             SENSE_UPF=0; UPF_REMOT=""
         fi
     fi
+    echo "   · UERANSIM: una gNB y un móvil 5G simulados (programa UERANSIM, imagen de herlesupreeth),"
+    echo "     en este mismo PC, para probar el core sin radio. Se crea su carpeta $BASE/ueransim"
+    echo "     con ueransim.yaml (contenedores nr_gnb y nr_ue) y .env (PLMN, IPs y claves del móvil),"
+    echo "     y se da de alta el móvil simulado como abonado del core."
+    if si_no "   ¿Instalar UERANSIM?"; then AMB_UERANSIM=1; else AMB_UERANSIM=0; fi
 }
 
 # Pide la contraseña del usuario admin del panel y guarda solo su hash
@@ -527,6 +537,8 @@ menu_info() {
         "Solo genérica + panel5g. Agente del core (mTLS, puerto 9543) y captura NGAP (tshark)."
     printf '   %-22s %-6s %s\n' "panel web (panel5g)" "$(estat_prog 'docker inspect -f "{{.State.Running}}" panel5g | grep -qx true')" \
         "Solo genérica + panel5g. https://<IP>:8443, usuario admin. Radios: sudo emparella-radio <nombre>."
+    printf '   %-22s %-6s %s\n' "UERANSIM" "$(estat_prog 'docker image inspect docker_ueransim')" \
+        "Solo genérica + UERANSIM (o rol 4). gNB y móvil simulados: $BASE/ueransim (ueransim.yaml + .env)."
     printf '   %-22s %-6s %s\n' "swap (4 GB)" "$(estat_prog "swapon --show=NAME --noheadings | grep -Fxq $SWAP_FILE")" \
         "Memoria de intercambio para que la construcción de las imágenes no se quede sin RAM."
     echo
@@ -830,27 +842,8 @@ fi
 SH
 }
 
-pas_programari() {
-    pas 2 "Programas necesarios"
-    local falta=() docker_nou=0
-
-    command -v git  >/dev/null || falta+=(git)
-    command -v curl >/dev/null || falta+=(curl)
-    if [[ -n "$CARPETA_DRIVE" || -n "$ORIGEN_LOCAL" ]]; then
-        command -v unzip >/dev/null || falta+=(unzip)
-    fi
-    if [[ -n "$CARPETA_DRIVE" && -z "$ORIGEN_LOCAL" ]]; then
-        command -v python3 >/dev/null || falta+=(python3)
-        python3 -c 'import ensurepip' >/dev/null 2>&1 || falta+=(python3-venv)
-    fi
-    if (( ${#falta[@]} )); then
-        info "instalando: ${falta[*]}"
-        apt-get update -qq
-        apt-get install -y -qq "${falta[@]}" >/dev/null
-    else
-        info "git y curl ya están"
-    fi
-
+# Docker Engine + Compose (get.docker.com). Devuelve 1 si se acaba de instalar.
+instal_lar_docker() {
     if docker compose version >/dev/null 2>&1; then
         info "Docker y Docker Compose ya están"
     else
@@ -876,8 +869,33 @@ pas_programari() {
             rm -f "$gd"
         fi
         docker compose version >/dev/null 2>&1 || error "Docker Compose no funciona después de instalarlo"
-        docker_nou=1
+        return 1
     fi
+    return 0
+}
+
+pas_programari() {
+    pas 2 "Programas necesarios"
+    local falta=() docker_nou=0
+
+    command -v git  >/dev/null || falta+=(git)
+    command -v curl >/dev/null || falta+=(curl)
+    if [[ -n "$CARPETA_DRIVE" || -n "$ORIGEN_LOCAL" ]]; then
+        command -v unzip >/dev/null || falta+=(unzip)
+    fi
+    if [[ -n "$CARPETA_DRIVE" && -z "$ORIGEN_LOCAL" ]]; then
+        command -v python3 >/dev/null || falta+=(python3)
+        python3 -c 'import ensurepip' >/dev/null 2>&1 || falta+=(python3-venv)
+    fi
+    if (( ${#falta[@]} )); then
+        info "instalando: ${falta[*]}"
+        apt-get update -qq
+        apt-get install -y -qq "${falta[@]}" >/dev/null
+    else
+        info "git y curl ya están"
+    fi
+
+    instal_lar_docker || docker_nou=1
     info "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo '?'), $(docker compose version --short 2>/dev/null || echo 'Compose ?')"
 
     if id -nG "$USUARI" | grep -qw docker; then
@@ -1157,7 +1175,11 @@ pas_adaptar() {
 
     [[ "$MODE" == generica ]] || return 0
 
-    # Genérica: fuera todo lo que no es núcleo (radio y UE simulados)
+    # Genérica: fuera todo lo que no es núcleo (radio y UE simulados). Con el extra UERANSIM,
+    # su carpeta (Dockerfile y plantillas de Supreeth) se guarda antes en $BASE/ueransim.
+    if (( AMB_UERANSIM )) && [[ -d "$PROJECTE/ueransim" ]]; then
+        copiar_plantilles_ueransim "$PROJECTE/ueransim"
+    fi
     n=0
     for d in "${GENERIC_ESBORRAR_DIRS[@]}"; do
         [[ -e "$PROJECTE/$d" ]] && { rm -rf "${PROJECTE:?}/$d"; n=$((n + 1)); }
@@ -1455,6 +1477,7 @@ aturar_altres() {
 
 pas_arrencada() {
     pas 9 "Arranque de $COMPOSE_FILE"
+    aturar_ueransim   # va enganchado a la red del core: si no, el core no puede rehacerla
     aturar_altres
     compose down --remove-orphans >/dev/null 2>&1 || true
     compose up -d --remove-orphans
@@ -1603,6 +1626,292 @@ posar_hash_panell() {   # posar_hash_panell <panel.yaml>
     cat "$tmp" > "$f"; rm -f "$tmp"
 }
 
+# --- 13. UERANSIM (gNB y móvil simulados) -------------------------------------
+# Usa los ficheros de herlesupreeth/docker_open5gs (carpeta ueransim/: Dockerfile, plantillas
+# ueransim-gnb.yaml / ueransim-ue.yaml y los *_init.sh que las rellenan con las variables del .env).
+# Todo queda en su propia carpeta, separada del core, para poder tocarlo sin tocar el core:
+#   $BASE/ueransim/ueransim.yaml   compose con los contenedores nr_gnb y nr_ue
+#   $BASE/ueransim/.env            PLMN, TAC, IPs y claves del móvil simulado
+#   $BASE/ueransim/ueransim/       ficheros de Supreeth (montados en /mnt/ueransim)
+# Dos modos de red:
+#   core  en el mismo PC que el core, dentro de su red Docker (docker_open5gs_default)
+#   host  en otro PC: la gNB habla con la IP del core (38412/sctp y 2152/udp publicados)
+UER_DIR="$BASE/ueransim"
+UER_IMATGE="docker_ueransim"
+UER_REF="ghcr.io/herlesupreeth/docker_ueransim:master"
+# Móvil de prueba por defecto: el de Supreeth (OP, no OPc; solo para el laboratorio)
+UER_KI_DEFECTE="8baf473f2f8fd09487cccbd7097c6862"
+UER_OP_DEFECTE="11111111111111111111111111111111"
+UER_MSIN_DEFECTE="1234567895"
+
+uer_compose() { docker compose --project-directory "$UER_DIR" -f "$UER_DIR/ueransim.yaml" "$@"; }
+
+# Para los contenedores de UERANSIM (si los hay) sin borrar su configuración
+aturar_ueransim() {
+    [[ -f "$UER_DIR/ueransim.yaml" ]] || return 0
+    uer_compose down --remove-orphans >/dev/null 2>&1 || true
+}
+
+copiar_plantilles_ueransim() {   # copiar_plantilles_ueransim <carpeta ueransim de Supreeth>
+    [[ -f "$1/ueransim-gnb_init.sh" && -f "$1/ueransim-ue_init.sh" ]] || return 1
+    if [[ -d "$UER_DIR/ueransim" ]] && (( ! FORCAR )); then return 0; fi
+    install -d "$UER_DIR"
+    rm -rf "$UER_DIR/ueransim"
+    cp -a "$1" "$UER_DIR/ueransim"
+    chmod +x "$UER_DIR"/ueransim/*.sh
+}
+
+# Carpeta ueransim/ de Supreeth: la guardada, la del proyecto o, si no, de GitHub
+obtenir_plantilles_ueransim() {
+    if [[ -f "$UER_DIR/ueransim/ueransim-gnb_init.sh" ]] && (( ! FORCAR )); then return 0; fi
+    if [[ -n "${PROJECTE:-}" && -d "$PROJECTE/ueransim" ]]; then
+        copiar_plantilles_ueransim "$PROJECTE/ueransim" && return 0
+    fi
+    local tmp; tmp="$(mktemp -d)"
+    info "descargando los ficheros de UERANSIM de $REPO_GENERIC"
+    if git clone -q --depth 1 "$REPO_GENERIC" "$tmp/d" && copiar_plantilles_ueransim "$tmp/d/ueransim"; then
+        rm -rf "$tmp"; return 0
+    fi
+    rm -rf "$tmp"
+    return 1
+}
+
+# Imagen docker_ueransim: la de Supreeth ya hecha (ghcr.io) o, si no se puede, compilada con su
+# Dockerfile. Encima se añaden iperf3, traceroute y tcpdump para las pruebas desde el móvil.
+imatge_ueransim() {
+    if docker image inspect "$UER_IMATGE" >/dev/null 2>&1 && (( ! FORCAR )); then
+        info "imagen $UER_IMATGE: ya está"; return 0
+    fi
+    local base
+    info "imagen $UER_IMATGE: descargando $UER_REF (unos 150 MB)"
+    if docker pull -q "$UER_REF" >/dev/null 2>&1; then
+        base="$UER_REF"
+    else
+        info "no se puede descargar ya hecha: se compila con el Dockerfile de Supreeth (5-20 min)"
+        docker build -t "$UER_IMATGE:supreeth" "$UER_DIR/ueransim" || return 1
+        base="$UER_IMATGE:supreeth"
+    fi
+    info "añadiendo iperf3, traceroute y tcpdump a la imagen"
+    if ! printf '%s\n' "FROM $base" \
+            "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iperf3 traceroute tcpdump iputils-ping && rm -rf /var/lib/apt/lists/*" \
+            | docker build -q -t "$UER_IMATGE" - >/dev/null; then
+        avis "no se han podido añadir las herramientas (¿sin internet?): se usa la imagen tal cual, sin iperf3"
+        docker tag "$base" "$UER_IMATGE"
+    fi
+}
+
+uer_env_val() {   # uer_env_val <VAR> [fichero]: valor de una variable de un .env (sin comillas)
+    sed -n "s/^$1=//p" "${2:-$UER_DIR/.env}" 2>/dev/null | tail -1 | tr -d "\"'\r" | sed 's/[[:space:]]*#.*//; s/[[:space:]]*$//' || true
+}
+
+# escriure_ueransim <core|host>: genera ueransim.yaml y, si no existe (o con --forzar), el .env.
+# Variables: U_MCC U_MNC U_TAC U_AMF_IP U_GNB_IP U_UE_IP U_IMSI U_KI U_OP U_AMFV U_XARXA_DOCKER
+escriure_ueransim() {
+    local mode="$1" env="$UER_DIR/.env" yml="$UER_DIR/ueransim.yaml"
+    install -d "$UER_DIR"
+    if [[ -f "$env" ]] && (( ! FORCAR )) && [[ "$(uer_env_val UERANSIM_XARXA)" == "$mode" ]]; then
+        info "se conserva $env (tus cambios); para regenerarlo: --forzar"
+    else
+        [[ ! -f "$env" ]] || cp -p "$env" "$env.anterior"
+        cat > "$env" <<ENV
+# UERANSIM: gNB y móvil 5G simulados (programa UERANSIM, imagen de herlesupreeth/docker_open5gs).
+# Generado por core5g.sh el $(date '+%F %T'). Puedes editarlo; para aplicar los cambios:
+#   cd $UER_DIR && docker compose -f ueransim.yaml up -d --force-recreate
+# El PLMN, el TAC y las claves tienen que coincidir con los del core y con el abonado dado de alta.
+
+# Red: core = en el mismo PC, dentro de la red Docker del core · host = en otro PC (red del PC)
+UERANSIM_XARXA=$mode
+
+# PLMN (MCC + MNC) y TAC: los mismos que sirve el core (en el core, .env: MCC, MNC, TAC)
+MCC=$U_MCC
+MNC=$U_MNC
+TAC=$U_TAC
+
+# AMF del core, interfaz N2 (puerto 38412/sctp)
+AMF_IP=$U_AMF_IP
+
+# IP de la gNB simulada y del móvil simulado$( [[ "$mode" == host ]] && printf '%s' " (en modo host, la IP de este PC)")
+NR_GNB_IP=$U_GNB_IP
+NR_UE_IP=$U_UE_IP
+
+# Móvil simulado = abonado del core. Clave K y OP (no OPc: UERANSIM calcula el OPc con K y OP).
+# DNN "internet" y slice SST 1 (plantilla ueransim/ueransim-ue.yaml de Supreeth).
+UE1_IMSI=$U_IMSI
+UE1_KI=$U_KI
+UE1_OP=$U_OP
+UE1_AMF=$U_AMFV
+UE1_IMEI=356938035643803
+UE1_IMEISV=4370816125816151
+ENV
+        info "generado $env"
+    fi
+
+    local xarxa_gnb xarxa_ue xarxes=""
+    if [[ "$mode" == host ]]; then
+        xarxa_gnb="    network_mode: host"
+        xarxa_ue="    network_mode: host"
+    else
+        xarxa_gnb=$'    networks:\n      default:\n        ipv4_address: ${NR_GNB_IP}'
+        xarxa_ue=$'    networks:\n      default:\n        ipv4_address: ${NR_UE_IP}'
+        xarxes=$'networks:\n  default:\n    external: true\n    name: '"$U_XARXA_DOCKER"
+    fi
+    cat > "$yml" <<YML
+# UERANSIM: gNB (nr_gnb) y móvil (nr_ue) 5G simulados. Generado por core5g.sh (modo $mode).
+# Los valores salen de .env (misma carpeta). Ficheros de Supreeth en ./ueransim
+#   arrancar:  docker compose -f ueransim.yaml up -d
+#   parar:     docker compose -f ueransim.yaml down
+#   registro:  docker logs -f nr_gnb   ·   docker logs -f nr_ue
+#   terminal:  docker exec -it nr_ue bash   (interfaz del móvil: uesimtun0)
+name: ueransim
+services:
+  nr_gnb:
+    image: $UER_IMATGE
+    container_name: nr_gnb
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./ueransim:/mnt/ueransim
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      - .env
+    environment:
+      - COMPONENT_NAME=ueransim-gnb
+    cap_add:
+      - NET_ADMIN
+    privileged: true
+$xarxa_gnb
+  nr_ue:
+    image: $UER_IMATGE
+    container_name: nr_ue
+    depends_on:
+      - nr_gnb
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./ueransim:/mnt/ueransim
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      - .env
+    environment:
+      - COMPONENT_NAME=ueransim-ue
+    cap_add:
+      - NET_ADMIN
+    privileged: true
+$xarxa_ue
+$xarxes
+YML
+    info "generado $yml"
+    chown -R "$USUARI": "$UER_DIR"
+}
+
+# Da de alta en el MongoDB del core el abonado del .env de UERANSIM (si no existe ya)
+alta_abonat_ueransim() {
+    local imsi k op amf r
+    imsi="$(uer_env_val UE1_IMSI)"; k="$(uer_env_val UE1_KI)"; op="$(uer_env_val UE1_OP)"; amf="$(uer_env_val UE1_AMF)"
+    [[ "$imsi" =~ ^[0-9]{6,15}$ && "$k" =~ ^[0-9A-Fa-f]{32}$ && "$op" =~ ^[0-9A-Fa-f]{32}$ && "$amf" =~ ^[0-9A-Fa-f]{4}$ ]] \
+        || { avis "el .env de UERANSIM tiene un IMSI, K, OP o AMF no válido: no se da de alta el abonado"; return 1; }
+    esperar mongo docker exec mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok'
+    # Mismos tipos que la WebUI (enteros int32, sqn int64): si no, Open5GS ignora el campo
+    r="$(docker exec -i mongo mongosh --quiet --norc open5gs --eval "
+const imsi = '$imsi';
+if (db.subscribers.findOne({imsi: imsi})) { print('EXISTE'); } else {
+  const ambr = {downlink: {value: NumberInt(1), unit: NumberInt(3)}, uplink: {value: NumberInt(1), unit: NumberInt(3)}};
+  db.subscribers.insertOne({
+    schema_version: NumberInt(1), imsi: imsi, msisdn: [], imeisv: [], mme_host: [], mme_realm: [], purge_flag: [],
+    security: {k: '${k,,}', op: '${op,,}', opc: null, amf: '${amf^^}', sqn: NumberLong(64)},
+    ambr: ambr,
+    slice: [{sst: NumberInt(1), default_indicator: true, _id: new ObjectId(), session: [{
+      name: 'internet', type: NumberInt(1),
+      qos: {index: NumberInt(9), arp: {priority_level: NumberInt(8), pre_emption_capability: NumberInt(1), pre_emption_vulnerability: NumberInt(1)}},
+      ambr: ambr, pcc_rule: [], _id: new ObjectId()}]}],
+    access_restriction_data: NumberInt(32), subscriber_status: NumberInt(0), operator_determined_barring: NumberInt(0),
+    network_access_mode: NumberInt(0), subscribed_rau_tau_timer: NumberInt(12), __v: NumberInt(0)});
+  print('ALTA');
+}" 2>&1 | tail -1)"
+    case "$r" in
+        ALTA)   info "abonado $imsi dado de alta (K y OP del .env, DNN internet, SST 1)" ;;
+        EXISTE) info "abonado $imsi: ya existe, no se toca (tiene que tener la misma K y OP que el .env)" ;;
+        *)      avis "no se ha podido dar de alta el abonado $imsi: $r"; return 1 ;;
+    esac
+}
+
+# Arranca nr_gnb y nr_ue y comprueba NG Setup (gNB-AMF) y la sesión de datos del móvil
+arrencar_ueransim() {
+    local t=0 ok=0
+    modprobe sctp 2>/dev/null || true
+    uer_compose up -d --force-recreate --remove-orphans || { avis "no se han podido arrancar los contenedores de UERANSIM"; return 1; }
+    printf "    esperando el NG Setup de la gNB simulada con la AMF "
+    while (( t < 40 )); do
+        if grep -q 'NG Setup procedure is successful' < <(docker logs nr_gnb 2>&1); then ok=1; break; fi
+        printf "."; sleep 2; t=$((t + 2))
+    done
+    echo
+    if (( ! ok )); then
+        avis "la gNB simulada no se ha conectado a la AMF. Últimas líneas de docker logs nr_gnb:"
+        docker logs --tail 12 nr_gnb 2>&1 | sed 's/^/      /'
+        info "      suele ser el PLMN/TAC distinto del core, la IP de la AMF o, en otro PC, el puerto 38412/sctp"
+        return 1
+    fi
+    info "NG Setup correcto (gNB simulada conectada a la AMF $(uer_env_val AMF_IP))"
+    t=0; ok=0
+    printf "    esperando el registro y la sesión de datos del móvil simulado "
+    while (( t < 40 )); do
+        if grep -q 'TUN interface\[' < <(docker logs nr_ue 2>&1); then ok=1; break; fi
+        printf "."; sleep 2; t=$((t + 2))
+    done
+    echo
+    if (( ! ok )); then
+        avis "el móvil simulado no tiene sesión de datos. Últimas líneas de docker logs nr_ue:"
+        docker logs --tail 12 nr_ue 2>&1 | sed 's/^/      /'
+        info "      suele ser el abonado (IMSI, K, OP) o el DNN/slice; mira también docker logs amf y smf"
+        return 1
+    fi
+    UER_IP_MOBIL="$(docker logs nr_ue 2>&1 | grep -o 'TUN interface\[[^]]*\] is up' | tail -1 \
+                    | sed -n 's/.*\[uesimtun[0-9]*, *\([0-9.]*\)\].*/\1/p' || true)"
+    info "móvil simulado registrado: interfaz uesimtun0${UER_IP_MOBIL:+, IP $UER_IP_MOBIL}"
+}
+
+pas_ueransim() {
+    (( AMB_UERANSIM )) || return 0
+    pas 13 "UERANSIM: gNB y móvil simulados en $UER_DIR"
+    UER_OK=0
+    local env="$PROJECTE/.env" pre
+    obtenir_plantilles_ueransim || { avis "no tengo los ficheros de UERANSIM de Supreeth: se omite"; return 0; }
+    U_MCC="$(uer_env_val MCC "$env")"; U_MNC="$(uer_env_val MNC "$env")"
+    U_TAC="$(uer_env_val TAC "$env")"; U_TAC="${U_TAC%%,*}"
+    U_MCC="${U_MCC:-001}"; U_MNC="${U_MNC:-01}"; U_TAC="${U_TAC:-1}"
+    U_AMF_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' amf 2>/dev/null | awk '{print $1}' || true)"
+    [[ -n "$U_AMF_IP" ]] || U_AMF_IP="$(uer_env_val AMF_IP "$env")"
+    U_XARXA_DOCKER="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' amf 2>/dev/null | awk '{print $1}' || true)"
+    U_XARXA_DOCKER="${U_XARXA_DOCKER:-docker_open5gs_default}"
+    pre="$(uer_env_val TEST_NETWORK "$env")"; pre="${pre%/*}"; pre="${pre%.*}"; pre="${pre:-172.22.0}"
+    U_GNB_IP="$pre.23"; U_UE_IP="$pre.24"
+    U_IMSI="$U_MCC$U_MNC${UER_MSIN_DEFECTE: -$((15 - ${#U_MCC} - ${#U_MNC}))}"
+    U_KI="$UER_KI_DEFECTE"; U_OP="$UER_OP_DEFECTE"; U_AMFV="8000"
+    [[ -n "$U_AMF_IP" ]] || { avis "no encuentro la IP de la AMF: se omite UERANSIM"; return 0; }
+    escriure_ueransim core
+    if [[ "$(uer_env_val MCC)$(uer_env_val MNC)" != "$U_MCC$U_MNC" ]]; then
+        avis "el .env de UERANSIM tiene el PLMN $(uer_env_val MCC)$(uer_env_val MNC) y el core $U_MCC$U_MNC"
+    fi
+    imatge_ueransim || { avis "no se ha podido preparar la imagen $UER_IMATGE: se omite UERANSIM"; return 0; }
+    alta_abonat_ueransim || true
+    arrencar_ueransim && UER_OK=1
+    return 0
+}
+
+resum_ueransim() {   # resum_ueransim [IP de la UPF en la red de los móviles]
+    [[ -f "$UER_DIR/ueransim.yaml" ]] || return 0
+    local ip="${UER_IP_MOBIL:-<IP del móvil>}" upf="${1:-192.168.100.1}"
+    info "UERANSIM:           $UER_DIR (ueransim.yaml + .env) · contenedores nr_gnb y nr_ue"
+    (( ${UER_OK:-0} )) || info "   (no ha terminado bien: revisa los avisos de arriba y vuelve a arrancarlo)"
+    info "   arrancar/parar:  cd $UER_DIR && docker compose -f ueransim.yaml up -d   (o down)"
+    info "   terminal móvil:  docker exec -it nr_ue bash"
+    info "   ping a la UPF:   docker exec nr_ue ping -I uesimtun0 -c 4 $upf"
+    info "   ping a internet: docker exec nr_ue ping -I uesimtun0 -c 4 8.8.8.8"
+    info "   iperf3:          docker exec -d upf iperf3 -s   y después   docker exec nr_ue iperf3 -c $upf -B $ip"
+    info "   UPF -> móvil:    docker exec upf ping -c 4 $ip"
+}
+
 # --- 11. verificación ---------------------------------------------------------
 pas_verificar() {
     pas 11 "Verificación"
@@ -1655,8 +1964,14 @@ resum() {
             [[ -f "$cod" ]] && info "   código ya generado: $cod"
         done
     fi
+    if (( AMB_UERANSIM )); then
+        # La UPF es la .1 de la red de los móviles (UE_IPV4_INTERNET del .env del core)
+        local xm; xm="$(uer_env_val UE_IPV4_INTERNET "$PROJECTE/.env")"; xm="${xm%/*}"
+        resum_ueransim "${xm:+${xm%.*}.1}"
+        (( ! SENSE_UPF )) || info "   (con el UPF remoto, las órdenes 'docker exec upf' van en el PC del UPF)"
+    fi
     info "Órdenes (desde $PROJECTE):"
-    info "   parar:   docker compose -f $COMPOSE_FILE down"
+    info "   parar:   docker compose -f $COMPOSE_FILE down$( (( AMB_UERANSIM )) && printf '%s' "   (antes, UERANSIM: está en su red)")"
     info "   logs:    docker logs -f amf"
     if (( ROAMING )); then
         info "   N32:     docker logs sepp 2>&1 | grep established"
@@ -1703,6 +2018,7 @@ instal_lar() {
     pas_dades
     pas_verificar
     pas_panell
+    pas_ueransim
     resum
     emparellar_radios
 }
@@ -1785,6 +2101,71 @@ rol_upf() {
     bash "$CODI_DIR/scripts/install_upf.sh" "${args[@]}"
 }
 
+# UERANSIM solo, en un PC que no es el core: la gNB simulada llama a la IP del core
+rol_ueransim() {
+    local core ip p tac imsi ki op n forcar_ant
+    echo
+    echo "=================================================================="
+    echo " UERANSIM: gNB y móvil 5G simulados contra un core de otro PC"
+    echo "=================================================================="
+    echo " Se instala Docker y la imagen de UERANSIM de herlesupreeth, y se crea $UER_DIR"
+    echo " con ueransim.yaml y .env. Este PC tiene que llegar por red al core (puertos 38412/sctp"
+    echo " y 2152/udp, que core5g.sh ya publica). Si el core está en este mismo PC, no uses esta"
+    echo " opción: elige Core > genérica y el extra UERANSIM."
+    local ant=0; [[ -f "$UER_DIR/.env" ]] && ant=1
+    while true; do
+        preguntar "   IP del core (AMF)" core "$( (( ant )) && uer_env_val AMF_IP)"
+        es_ipv4 "$core" && break; echo "   IP no válida."
+    done
+    while true; do
+        preguntar "   IP de este PC (la que ve el core)" ip "$(ip -4 route get "$core" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
+        es_ipv4 "$ip" && break; echo "   IP no válida."
+    done
+    while true; do
+        preguntar "   PLMN del core (MCC+MNC)" p "$( (( ant )) && echo "$(uer_env_val MCC)$(uer_env_val MNC)" || echo 00101)"
+        es_plmn "$p" && break; echo "   PLMN no válido: 5 o 6 cifras."
+    done
+    while true; do
+        preguntar "   TAC del core" tac "$( (( ant )) && uer_env_val TAC || echo 1)"
+        [[ "$tac" =~ ^[0-9]{1,8}$ ]] && break; echo "   TAC no válido."
+    done
+    U_MCC="${p:0:3}"; U_MNC="${p:3}"; U_TAC="$tac"
+    n=$((15 - ${#p}))
+    echo "   Móvil simulado (tiene que estar dado de alta en el core con los mismos valores):"
+    while true; do
+        preguntar "   IMSI" imsi "$p${UER_MSIN_DEFECTE: -$n}"
+        [[ "$imsi" =~ ^[0-9]{15}$ && "$imsi" == "$p"* ]] && break; echo "   IMSI no válido: 15 cifras que empiezan por el PLMN $p."
+    done
+    while true; do preguntar "   K (32 hex)" ki "$UER_KI_DEFECTE"; [[ "$ki" =~ ^[0-9A-Fa-f]{32}$ ]] && break; echo "   No válida."; done
+    while true; do preguntar "   OP (32 hex; OP, no OPc)" op "$UER_OP_DEFECTE"; [[ "$op" =~ ^[0-9A-Fa-f]{32}$ ]] && break; echo "   No válido."; done
+    U_AMF_IP="$core"; U_GNB_IP="$ip"; U_UE_IP="$ip"; U_IMSI="$imsi"; U_KI="$ki"; U_OP="$op"; U_AMFV="8000"
+    U_XARXA_DOCKER=""
+    si_no "¿Continuar?" || { echo "Cancelado."; exit 0; }
+
+    pas 1 "Programas necesarios"
+    command -v git >/dev/null && command -v curl >/dev/null \
+        || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl >/dev/null; }
+    instal_lar_docker || true   # como root no hace falta reiniciar
+    pas 2 "Ficheros de UERANSIM ($UER_DIR)"
+    obtenir_plantilles_ueransim || error "no se han podido descargar los ficheros de UERANSIM de $REPO_GENERIC"
+    # Con datos nuevos del menú, el .env se regenera (el anterior queda en .env.anterior)
+    forcar_ant=$FORCAR; FORCAR=1; escriure_ueransim host; FORCAR=$forcar_ant
+    pas 3 "Imagen $UER_IMATGE"
+    imatge_ueransim || error "no se ha podido preparar la imagen $UER_IMATGE"
+    pas 4 "Arranque"
+    UER_OK=0
+    arrencar_ueransim && UER_OK=1
+    echo
+    echo "==> UERANSIM en $UER_DIR (gNB $ip -> AMF $core:38412, PLMN $p, TAC $tac)"
+    if (( ! UER_OK )); then
+        info "Si el móvil no se registra, comprueba que en el core existe el abonado:"
+        info "   IMSI $imsi · K $ki · OP $op (tipo OP) · AMF 8000 · DNN internet · SST 1"
+        info "   (WebUI del core: http://$core:9999, o el panel5g)"
+    fi
+    resum_ueransim
+    info "   (las órdenes 'docker exec upf' van en el PC del core)"
+}
+
 menu_rol() {
     local opc
     while true; do
@@ -1796,15 +2177,17 @@ menu_rol() {
         echo " 1) Core   (núcleo 5G; agente y panel web opcionales)"
         echo " 2) Radio  (gNodeB ocudu; agente del panel opcional)"
         echo " 3) UPF    (UPF separado del core; agente del panel opcional)"
-        echo " 4) Desinstalar (agente, panel, radio, UPF)"
-        echo " 5) Salir"
+        echo " 4) UERANSIM (gNB y móvil simulados contra un core de otro PC)"
+        echo " 5) Desinstalar (agente, panel, radio, UPF)"
+        echo " 6) Salir"
         preguntar "Opción" opc
         case "$opc" in
             1) ROL_PC=core; return 0 ;;
             2) ROL_PC=radio; return 0 ;;
             3) ROL_PC=upf; return 0 ;;
-            4) menu_desinstalar ;;
-            5) echo "Cancelado."; exit 0 ;;
+            4) ROL_PC=ueransim; return 0 ;;
+            5) menu_desinstalar ;;
+            6) echo "Cancelado."; exit 0 ;;
             *) echo "   Opción no válida." ;;
         esac
     done
@@ -1827,6 +2210,7 @@ if (( CONTINUAR )); then
     HOME_USUARI="$(getent passwd "$USUARI" | cut -d: -f6)"
     BASE="$HOME_USUARI/core5g"
     VENV="$BASE/.venv"
+    UER_DIR="$BASE/ueransim"
     instal_lar
     echo "instalación automática terminada correctamente ($(nom_versio), IP $IP)" > "$ESTAT_DIR/estat"
 else
@@ -1835,5 +2219,6 @@ else
         core)  menu_principal; instal_lar ;;
         radio) rol_radio ;;
         upf)   rol_upf ;;
+        ueransim) rol_ueransim ;;
     esac
 fi

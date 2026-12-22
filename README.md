@@ -38,6 +38,8 @@ sudo bash core5g.sh
   También pregunta por el **modo desarrollador** (`--desarrollo`), pensado para modificar el código de ocudu; ver [Modo desarrollador de ocudu](#modo-desarrollador-de-ocudu).
 - **UPF**: ejecuta `scripts/install_upf.sh` y pregunta lo mismo. Sin agente, solo pide la IP del core, y el core se separa a mano (extra «sin UPF»).
 - **Core con panel5g**: no pregunta por el UPF. Si después instalas un UPF con agente en otro PC (`sudo emparella-upf <nombre>` en el core), el UPF llama al core y el SMF pasa a usarlo solo (modo automático del panel). La pregunta «sin UPF» con la IP del UPF solo sale si instalas el core sin panel5g.
+- **Core con UERANSIM** (extra de la genérica): gNB y móvil 5G simulados en el mismo PC, para probar el core sin radio (práctica 1). Usa los ficheros de UERANSIM de herlesupreeth y lo deja todo en `~/core5g/ueransim/`: `ueransim.yaml` (contenedores `nr_gnb` y `nr_ue` en la red Docker del core) y `.env` (PLMN y TAC del core, IP de la AMF, IPs de la gNB y del móvil, IMSI/K/OP). Da de alta el móvil como abonado (OP, DNN `internet`, SST 1) y comprueba el NG Setup y la sesión de datos. La imagen `docker_ueransim` lleva además iperf3, traceroute y tcpdump. Para cambiar algo: editar `.env` y `docker compose -f ueransim.yaml up -d --force-recreate`.
+- **UERANSIM** (rol 4): lo mismo en un PC que no es el core (red `host`): pide la IP del core, la de este PC, PLMN, TAC y el abonado, que hay que dar de alta en el core con los mismos valores.
 - **Desinstalar**: `scripts/desinstala.sh`.
 
 Lo que hace cada pieza por dentro:
