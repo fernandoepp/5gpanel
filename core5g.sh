@@ -1691,9 +1691,9 @@ imatge_ueransim() {
         docker build -t "$UER_IMATGE:supreeth" "$UER_DIR/ueransim" || return 1
         base="$UER_IMATGE:supreeth"
     fi
-    info "añadiendo iperf3, traceroute y tcpdump a la imagen"
+    info "añadiendo iperf3, traceroute, tcpdump y curl a la imagen"
     if ! printf '%s\n' "FROM $base" \
-            "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iperf3 traceroute tcpdump iputils-ping && rm -rf /var/lib/apt/lists/*" \
+            "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iperf3 traceroute tcpdump iputils-ping curl ca-certificates && rm -rf /var/lib/apt/lists/*" \
             | docker build -q -t "$UER_IMATGE" - >/dev/null; then
         avis "no se han podido añadir las herramientas (¿sin internet?): se usa la imagen tal cual, sin iperf3"
         docker tag "$base" "$UER_IMATGE"
