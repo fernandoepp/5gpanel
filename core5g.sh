@@ -1745,13 +1745,26 @@ UE1_IMEISV=4370816125816151
 ENV
         info "generado $env"
     fi
+    if [[ "$mode" == core && -n "${U_UPF_IP:-}" ]] && ! grep -q '^UPF_IP=' "$env"; then
+        cat >> "$env" <<ENV
+
+# Datos (GTP-U, 2152/udp). El core anuncia la UPF en UPF_ADVERTISE_IP, la IP del PC, que es la
+# que necesita la radio real. Desde dentro de Docker ir a la IP del PC y volver a entrar por el
+# puerto publicado no siempre funciona, así que la gNB simulada manda ese tráfico directamente
+# a la IP interna de la UPF (UPF_IP). Vacía UPF_IP para desactivarlo.
+UPF_ADVERTISE_IP=$U_UPF_ADV
+UPF_IP=$U_UPF_IP
+ENV
+        info "$env: añadido el desvío de los datos a la UPF interna ($U_UPF_ADV -> $U_UPF_IP)"
+    fi
 
     local xarxa_gnb xarxa_ue xarxes=""
     if [[ "$mode" == host ]]; then
         xarxa_gnb="    network_mode: host"
         xarxa_ue="    network_mode: host"
     else
-        xarxa_gnb=$'    networks:\n      default:\n        ipv4_address: ${NR_GNB_IP}'
+        # Con UPF_IP en el .env, los datos que van a UPF_ADVERTISE_IP:2152 se entregan a la UPF interna
+        xarxa_gnb=$'    entrypoint:\n      - /bin/bash\n      - -c\n      - \'if [ -n "$$UPF_IP" ] && [ -n "$$UPF_ADVERTISE_IP" ] && [ "$$UPF_IP" != "$$UPF_ADVERTISE_IP" ]; then iptables -t nat -A OUTPUT -d "$$UPF_ADVERTISE_IP" -p udp --dport 2152 -j DNAT --to-destination "$$UPF_IP:2152" && echo "datos a $$UPF_ADVERTISE_IP:2152 -> UPF $$UPF_IP"; fi; exec /ueransim_image_init.sh\'\n    networks:\n      default:\n        ipv4_address: ${NR_GNB_IP}'
         xarxa_ue=$'    networks:\n      default:\n        ipv4_address: ${NR_UE_IP}'
         xarxes=$'networks:\n  default:\n    external: true\n    name: '"$U_XARXA_DOCKER"
     fi
@@ -1888,6 +1901,13 @@ pas_ueransim() {
     U_GNB_IP="$pre.23"; U_UE_IP="$pre.24"
     U_IMSI="$U_MCC$U_MNC${UER_MSIN_DEFECTE: -$((15 - ${#U_MCC} - ${#U_MNC}))}"
     U_KI="$UER_KI_DEFECTE"; U_OP="$UER_OP_DEFECTE"; U_AMFV="8000"
+    # UPF de este core (no la hay con el extra "sin UPF") y la IP que anuncia a la radio
+    U_UPF_IP=""; U_UPF_ADV="$(uer_env_val UPF_ADVERTISE_IP "$env")"
+    if (( ! SENSE_UPF )); then
+        U_UPF_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' upf 2>/dev/null | awk '{print $1}' || true)"
+        [[ -n "$U_UPF_IP" ]] || U_UPF_IP="$(uer_env_val UPF_IP "$env")"
+    fi
+    [[ "$U_UPF_IP" != "$U_UPF_ADV" ]] || U_UPF_IP=""
     [[ -n "$U_AMF_IP" ]] || { avis "no encuentro la IP de la AMF: se omite UERANSIM"; return 0; }
     escriure_ueransim core
     if [[ "$(uer_env_val MCC)$(uer_env_val MNC)" != "$U_MCC$U_MNC" ]]; then
@@ -2112,6 +2132,14 @@ rol_ueransim() {
     echo " con ueransim.yaml y .env. Este PC tiene que llegar por red al core (puertos 38412/sctp"
     echo " y 2152/udp, que core5g.sh ya publica). Si el core está en este mismo PC, no uses esta"
     echo " opción: elige Core > genérica y el extra UERANSIM."
+    # En el mismo PC que el core no funciona en modo host: la gNB y la UPF quieren el puerto 2152
+    if command -v docker >/dev/null && [[ "$(docker inspect -f '{{.State.Running}}' amf 2>/dev/null || true)" == true ]]; then
+        echo
+        echo " ERROR: en este PC ya hay un core 5G arrancado (contenedor amf). Aquí la gNB simulada"
+        echo " chocaría con la UPF por el puerto 2152 (la sesión se crea pero los datos no pasan)."
+        echo " En el PC del core usa: 1) Core > 2) Versión > genérica > extra UERANSIM."
+        exit 1
+    fi
     local ant=0; [[ -f "$UER_DIR/.env" ]] && ant=1
     while true; do
         preguntar "   IP del core (AMF)" core "$( (( ant )) && uer_env_val AMF_IP)"
