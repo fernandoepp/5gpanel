@@ -4776,7 +4776,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self.body_raw() if method == 'POST' else None
             # aplicar / arrencar el projecte pot trigar minuts
-            llarg = method == 'POST' and urlparse('/' + cami).path in ('/apply', '/project', '/plmn', '/tdd')
+            llarg = method == 'POST' and urlparse('/' + cami).path in ('/apply', '/project', '/plmn', '/tdd', '/portadora')
             codi, ctype, dades = ENLLAC.peticio(rid, method, '/' + cami, self.user(), body,
                                                 timeout=CFG['apply_timeout'] + 30 if llarg else 120)
         except LookupError as e:

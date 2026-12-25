@@ -3096,9 +3096,13 @@
 "mensajes recibidos del Pluto",
 "messages received from the Pluto"
 ],
-"pilot del Pluto (darrer slot)": [
-"piloto del Pluto (último slot)",
-"Pluto pilot (last slot)"
+"senyal del Pluto ara": [
+"señal del Pluto ahora",
+"Pluto signal now"
+],
+"no emet": [
+"no emite",
+"not transmitting"
 ],
 "{} · {} trama": [
 "{} · {} trama",
