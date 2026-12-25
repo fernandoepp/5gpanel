@@ -1,0 +1,4 @@
+# "Decode As" entries file for Wireshark (perfil 5G de la pràctica 1)
+decode_as_entry: tcp.port,7777,(none),HTTP2
+decode_as_entry: tcp.port,7778,(none),HTTP2
+decode_as_entry: tcp.port,7779,(none),HTTP2
