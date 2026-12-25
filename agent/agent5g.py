@@ -2844,6 +2844,102 @@ def file_log(name, n):
     return '\n'.join(deque(data.splitlines(), maxlen=n))
 
 
+# ---------------------------------------------------------------- portadora estreta (experiment Pluto, ràdio)
+# La gNB ocudu compilada amb la "portadora estreta" (imatge ocudu/gnb:portadora) posa un missatge en els PRB alts
+# reservats (gNB -> Pluto) i descodifica els missatges que el Pluto hi envia en els slots de pujada (Pluto -> gNB).
+# Fitxers a <project_dir>/portadora/: docker-compose.portadora.yml (override), portadora.yml i datos/ (carpeta
+# d'intercanvi muntada a /portadora del contenidor): dl_msg.txt (missatge de baixada, es rellegeix cada 0,5 s),
+# ul.log (una línia JSON per missatge rebut del Pluto) i estado.json (comptadors, cada segon).
+PORT_DIR = 'portadora'
+PORT_OVERRIDE = 'docker-compose.portadora.yml'
+PORT_IMATGE = 'ocudu/gnb:portadora'
+PORT_MAX_UL = 200
+
+
+def _port_cami(*parts):
+    return os.path.join(CFG['project_dir'], PORT_DIR, *parts)
+
+
+def portadora_activa():
+    rc, out = run([CFG['docker_bin'], 'inspect', '--format', '{{json .Config.Env}}', 'ocudu_gnb'])
+    if rc != 0:
+        return False
+    try:
+        return 'OCUDU_PORTADORA=1' in json.loads(out.strip() or '[]')
+    except ValueError:
+        return False
+
+
+def portadora_status(desde=0):
+    if CFG.get('role') != 'radio':
+        raise LookupError('portadora només a la ràdio')
+    override = os.path.isfile(_port_cami(PORT_OVERRIDE))
+    rc, _ = run([CFG['docker_bin'], 'image', 'inspect', '--format', '{{.Id}}', PORT_IMATGE])
+    imatge = rc == 0
+    activa = portadora_activa()
+    estat = None
+    try:
+        with open(_port_cami('datos', 'estado.json')) as f:
+            estat = json.loads(f.read())
+        if time.time() - float(estat.get('t', 0)) > 5:     # la gNB no l'actualitza: no està en marxa
+            estat['vell'] = True
+    except (OSError, ValueError):
+        pass
+    missatges, total = [], 0
+    try:
+        with open(_port_cami('datos', 'ul.log'), 'rb') as f:
+            linies = f.read().decode('utf-8', 'replace').splitlines()
+        total = len(linies)
+        desde = max(0, min(int(desde), total))
+        if total - desde > PORT_MAX_UL:
+            desde = total - PORT_MAX_UL
+        for i, l in enumerate(linies[desde:], start=desde):
+            try:
+                m = json.loads(l)
+            except ValueError:
+                continue
+            missatges.append({'n': i, 't': m.get('t'), 'seq': m.get('seq'), 'text': str(m.get('texto', ''))[:200]})
+    except OSError:
+        pass
+    dl = ''
+    try:
+        with open(_port_cami('datos', 'dl_msg.txt'), encoding='utf-8', errors='replace') as f:
+            dl = f.read().strip()[:200]
+    except OSError:
+        dl = (estat or {}).get('mensaje_dl', '')
+    return {'disponible': override and imatge, 'override': override, 'imatge': imatge, 'activa': activa,
+            'estat': estat, 'missatge_dl': dl, 'ul': missatges, 'total_ul': total}
+
+
+def portadora_set(data):
+    if CFG.get('role') != 'radio':
+        raise LookupError('portadora només a la ràdio')
+    acc = data.get('accio')
+    if acc == 'missatge':
+        text = data.get('text')
+        if not isinstance(text, str) or not text.strip() or len(text.encode('utf-8')) > 200 or '\n' in text or '\r' in text:
+            raise ValueError('missatge buit, amb salts de línia o de més de 200 bytes')
+        d = _port_cami('datos')
+        os.makedirs(d, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix='.dl_msg.', dir=d)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(text.strip() + '\n')
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(d, 'dl_msg.txt'))
+        return {'accio': acc, 'text': text.strip()}
+    if acc in ('activa', 'desactiva'):
+        st = portadora_status()
+        if acc == 'activa' and not st['disponible']:
+            raise ValueError(f'falta {PORT_IMATGE} o {PORT_DIR}/{PORT_OVERRIDE}: la gNB amb portadora no és en aquest PC')
+        args = compose_base()
+        if acc == 'activa':
+            args += ['-f', _port_cami(PORT_OVERRIDE)]
+            os.makedirs(_port_cami('datos'), exist_ok=True)
+        rc, out = run(args + ['up', '-d', '--no-deps', '--force-recreate', 'gnb'], timeout=CFG['apply_timeout'])
+        return {'accio': acc, 'rc': rc, 'ok': rc == 0, 'output': out[-4000:]}
+    raise ValueError('acció invàlida')
+
+
 def apply_services(services):
     if not isinstance(services, list) or not services:
         raise ValueError('services buit')
@@ -4798,6 +4894,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(404, {'error': 'aquest equip no té MongoDB'})
             elif url.path == '/plmn':
                 self.send_json(200, plmn_status())
+            elif url.path == '/portadora':
+                try:
+                    self.send_json(200, portadora_status(int(qs.get('desde', ['0'])[0] or 0)))
+                except LookupError as e:
+                    self.send_json(404, {'error': str(e)})
             elif url.path == '/tdd':
                 try:
                     self.send_json(200, tdd_status())
@@ -4995,6 +5096,14 @@ class Handler(BaseHTTPRequestHandler):
                     r = plmn_set(data.get('activa'), data.get('valors'))
                     audit(cn, user, 'plmn', r)
                     self.send_json(200, {'ok': True, **r})
+                elif path == '/portadora':
+                    try:
+                        r = portadora_set(data)
+                    except LookupError as e:
+                        self.send_json(404, {'error': str(e)})
+                    else:
+                        audit(cn, user, 'portadora', {k: v for k, v in r.items() if k != 'output'}, ok=r.get('ok', True))
+                        self.send_json(200, {'ok': r.get('ok', True), **r})
                 elif path == '/tdd':
                     try:
                         r = tdd_set(data.get('activa'), data.get('valors'))

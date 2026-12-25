@@ -2999,6 +2999,150 @@
 "Treu": [
 "Quitar",
 "Remove"
+],
+"Portadora Pluto": [
+"Portadora Pluto",
+"Pluto carrier"
+],
+"Portadora estreta per al Pluto": [
+"Portadora estrecha para el Pluto",
+"Narrow carrier for the Pluto"
+],
+"Missatges de text entre la gNB i un receptor senzill (ADALM-Pluto) dins una franja reservada de la cel·la, en els dos sentits i en temps real.": [
+"Mensajes de texto entre la gNB y un receptor sencillo (ADALM-Pluto) dentro de una franja reservada de la celda, en los dos sentidos y en tiempo real.",
+"Text messages between the gNB and a simple receiver (ADALM-Pluto) inside a reserved strip of the cell, both ways and in real time."
+],
+"Temps real": [
+"Tiempo real",
+"Real time"
+],
+"Envia al Pluto (baixada)": [
+"Enviar al Pluto (bajada)",
+"Send to the Pluto (downlink)"
+],
+"Missatge": [
+"Mensaje",
+"Message"
+],
+"Envia al Pluto": [
+"Enviar al Pluto",
+"Send to the Pluto"
+],
+"Rebut del Pluto (pujada)": [
+"Recibido del Pluto (subida)",
+"Received from the Pluto (uplink)"
+],
+"Neteja": [
+"Limpiar",
+"Clear"
+],
+"Estat de la gNB": [
+"Estado de la gNB",
+"gNB status"
+],
+"Torna al mode normal": [
+"Volver al modo normal",
+"Back to normal mode"
+],
+"Activa el mode portadora": [
+"Activar el modo portadora",
+"Enable carrier mode"
+],
+"Reiniciar la gNB en mode portadora? Els mòbils es desconnecten uns segons i el PDSCH/PUSCH dels usuaris queda limitat als PRB 0-46.": [
+"¿Reiniciar la gNB en modo portadora? Los móviles se desconectan unos segundos y el PDSCH/PUSCH de los usuarios queda limitado a los PRB 0-46.",
+"Restart the gNB in carrier mode? Phones disconnect for a few seconds and user PDSCH/PUSCH is limited to PRBs 0-46."
+],
+"Tornar la gNB al mode normal? Els mòbils es desconnecten uns segons.": [
+"¿Volver la gNB al modo normal? Los móviles se desconectan unos segundos.",
+"Return the gNB to normal mode? Phones disconnect for a few seconds."
+],
+"Reiniciant la gNB en mode portadora…": [
+"Reiniciando la gNB en modo portadora…",
+"Restarting the gNB in carrier mode…"
+],
+"Tornant la gNB al mode normal…": [
+"Volviendo la gNB al modo normal…",
+"Returning the gNB to normal mode…"
+],
+"Error en reiniciar la gNB: {}": [
+"Error al reiniciar la gNB: {}",
+"Error restarting the gNB: {}"
+],
+"Aquesta ràdio no té la gNB amb portadora (imatge ocudu/gnb:portadora i portadora/docker-compose.portadora.yml).": [
+"Esta radio no tiene la gNB con portadora (imagen ocudu/gnb:portadora y portadora/docker-compose.portadora.yml).",
+"This radio does not have the carrier gNB (image ocudu/gnb:portadora and portadora/docker-compose.portadora.yml)."
+],
+"Mode portadora actiu: la gNB emet el missatge i escolta el Pluto.": [
+"Modo portadora activo: la gNB emite el mensaje y escucha al Pluto.",
+"Carrier mode on: the gNB sends the message and listens to the Pluto."
+],
+"Mode portadora activat, però la gNB encara no dona senyals (arrencant?).": [
+"Modo portadora activado, pero la gNB aún no da señales (¿arrancando?).",
+"Carrier mode enabled, but the gNB shows no signs yet (starting?)."
+],
+"Mode normal: la gNB no emet cap portadora. Activa el mode portadora per provar-ho.": [
+"Modo normal: la gNB no emite ninguna portadora. Activa el modo portadora para probarlo.",
+"Normal mode: the gNB sends no carrier. Enable carrier mode to try it."
+],
+"missatge que s'envia al Pluto": [
+"mensaje que se envía al Pluto",
+"message sent to the Pluto"
+],
+"trames enviades": [
+"tramas enviadas",
+"frames sent"
+],
+"missatges rebuts del Pluto": [
+"mensajes recibidos del Pluto",
+"messages received from the Pluto"
+],
+"pilot del Pluto (darrer slot)": [
+"piloto del Pluto (último slot)",
+"Pluto pilot (last slot)"
+],
+"{} · {} trama": [
+"{} · {} trama",
+"{} · {} frame"
+],
+"{} · {} trames": [
+"{} · {} tramas",
+"{} · {} frames"
+],
+"Encara res. Envia un missatge des del programa del Pluto.": [
+"Todavía nada. Envía un mensaje desde el programa del Pluto.",
+"Nothing yet. Send a message from the Pluto program."
+],
+"Activa el mode portadora per rebre.": [
+"Activa el modo portadora para recibir.",
+"Enable carrier mode to receive."
+],
+"La gNB reserva els PRB 47-50 (els usuaris no hi van) i hi posa un pilot i un to de dades entre 16 (4 bits per símbol OFDM). El Pluto només ha de fer una FFT de 128 punts: no necessita la sincronització 5G.": [
+"La gNB reserva los PRB 47-50 (los usuarios no van ahí) y pone un piloto y un tono de datos entre 16 (4 bits por símbolo OFDM). El Pluto solo tiene que hacer una FFT de 128 puntos: no necesita la sincronización 5G.",
+"The gNB reserves PRBs 47-50 (users are kept out) and puts a pilot and one data tone out of 16 there (4 bits per OFDM symbol). The Pluto only needs a 128-point FFT: no 5G synchronisation."
+],
+"En sentit contrari, el Pluto emet en la mateixa franja amb molt poca potència: pilot i un to entre 17 amb símbols de 10 ms, i la gNB el descodifica en els seus slots de pujada. Cada caràcter triga 20 ms.": [
+"En sentido contrario, el Pluto emite en la misma franja con muy poca potencia: piloto y un tono entre 17 con símbolos de 10 ms, y la gNB lo decodifica en sus slots de subida. Cada carácter tarda 20 ms.",
+"The other way, the Pluto transmits in the same strip at very low power: pilot and one tone out of 17 with 10 ms symbols, and the gNB decodes it in its uplink slots. Each character takes 20 ms."
+],
+"El programa del Pluto és a ~/Escritorio/5g/portadora_pluto: ./pluto_gui.sh i obre http://localhost:8091.": [
+"El programa del Pluto está en ~/Escritorio/5g/portadora_pluto: ./pluto_gui.sh y abre http://localhost:8091.",
+"The Pluto program is in ~/Escritorio/5g/portadora_pluto: ./pluto_gui.sh and open http://localhost:8091."
+],
+"La gNB ja emet «{}» (canvia en menys d'un segon).": [
+"La gNB ya emite «{}» (cambia en menos de un segundo).",
+"The gNB now sends «{}» (it changes in under a second)."
+],
+"Cap ràdio accessible.": [
+"Ninguna radio accesible.",
+"No radio reachable."
+],
+"cal una ràdio": [
+"hace falta una radio",
+"a radio is needed"
+],
+"missatge buit, amb salts de línia o de més de 200 bytes": [
+"mensaje vacío, con saltos de línea o de más de 200 bytes",
+"message empty, with line breaks or over 200 bytes"
 ]
 };
   // entrades amb parts variables ({} o {0}{1}...) -> expressions regulars
