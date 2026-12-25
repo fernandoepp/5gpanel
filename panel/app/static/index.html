@@ -41,6 +41,7 @@
     <div class="grup-nav">
       <h2>Proves</h2>
       <button data-tab="ueransim" data-admin><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="13" width="8" height="8" rx="1.5" /><path d="M7 11v3a3 3 0 0 0 3 3h3M17 13v-3a3 3 0 0 0-3-3h-3" /></svg><span>UERANSIM</span></button>
+      <button data-tab="portadora"><svg viewBox="0 0 24 24"><path d="M3 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0" /><path d="M12 3v3M12 18v3" /></svg><span>Portadora Pluto</span></button>
     </div>
   </nav>
   <div class="peu">
@@ -194,6 +195,28 @@
     </div>
     <div id="uer-estat"></div>
     <div id="uer-form"></div>
+    <footer class="info-pag" hidden><h2>Informació</h2><div class="info-cos"></div></footer>
+  </section>
+
+  <section id="tab-portadora" class="tab" hidden>
+    <header class="cap-pag"><p class="seccio">Proves</p><h1>Portadora estreta per al Pluto</h1><p>Missatges de text entre la gNB i un receptor senzill (ADALM-Pluto) dins una franja reservada de la cel·la, en els dos sentits i en temps real.</p></header>
+    <div class="barra">
+      <label>Ràdio <select id="por-desti"></select></label>
+      <label class="interruptor"><input type="checkbox" role="switch" id="por-auto" checked> Temps real</label>
+    </div>
+    <div id="por-estat"></div>
+    <section class="card">
+      <h2>Envia al Pluto (baixada)</h2>
+      <form id="por-form" class="fila">
+        <label class="ample">Missatge <input id="por-text" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Hola Pluto"></label>
+        <button type="submit" class="primari" id="por-envia">Envia al Pluto</button>
+      </form>
+      <p id="por-res" class="nota"></p>
+    </section>
+    <section class="card">
+      <div class="cap-card"><h2>Rebut del Pluto (pujada)</h2><div class="accions-cap"><button type="button" class="discret" id="por-neteja">Neteja</button></div></div>
+      <ul id="por-ul" class="llista-neta"></ul>
+    </section>
     <footer class="info-pag" hidden><h2>Informació</h2><div class="info-cos"></div></footer>
   </section>
 </main>

@@ -901,6 +901,34 @@ async def post_terminal(t: str, request: Request, s=Depends(admin)):
     return await agent(t, 'POST', '/terminal', s['user'], timeout=20.0, json=cos)
 
 
+# ---------------------------------------------------------------- portadora estreta (experiment Pluto, ràdio)
+def _radio_de(t):
+    if t not in AGENTS or AGENTS[t]['rol'] != 'radio':
+        raise HTTPException(404, 'cal una ràdio')
+    return t
+
+
+@app.get('/api/portadora/{t}')
+async def get_portadora(t: str, desde: int = 0, s=Depends(current_user)):
+    _radio_de(t)
+    return await agent(t, 'GET', '/portadora', s['user'], params={'desde': max(0, int(desde))})
+
+
+@app.post('/api/portadora/{t}')
+async def post_portadora(t: str, request: Request, s=Depends(admin)):
+    _radio_de(t)
+    body = await request.json()
+    acc = body.get('accio')
+    if acc == 'missatge':
+        text = body.get('text')
+        if not isinstance(text, str) or not text.strip() or len(text.encode('utf-8')) > 200 or '\n' in text or '\r' in text:
+            raise HTTPException(400, 'missatge buit, amb salts de línia o de més de 200 bytes')
+        return await agent(t, 'POST', '/portadora', s['user'], json={'accio': acc, 'text': text.strip()})
+    if acc in ('activa', 'desactiva'):
+        return await agent(t, 'POST', '/portadora', s['user'], timeout=150.0, json={'accio': acc})
+    raise HTTPException(400, 'acció invàlida')
+
+
 # ---------------------------------------------------------------- UERANSIM (gNB i mòbils simulats)
 @app.get('/api/ueransim/{t}')
 async def get_ueransim(t: str, s=Depends(admin_read)):

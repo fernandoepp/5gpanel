@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v23';
+const VERSIO = 'v24';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -11,7 +11,7 @@ function mostraError(txt) {
 window.addEventListener('error', (e) => mostraError(`${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno}`));
 window.addEventListener('unhandledrejection', (e) => mostraError(String(e.reason && (e.reason.stack || e.reason.message) || e.reason)));
 let ME = null;
-let timerUer = null, timerStr = null, timerUpf = null, timerEstat = null, timerLogs = null, timerUE = null, timerGnb = null, timerVoip = null, timerRadio = null;
+let timerPor = null, timerUer = null, timerStr = null, timerUpf = null, timerEstat = null, timerLogs = null, timerUE = null, timerGnb = null, timerVoip = null, timerRadio = null;
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -80,6 +80,7 @@ pintaBotoTema();
 
 // ------------------------------------------------------------ equips (fixos i descoberts)
 const SELECTS_TOTS = ['#log-desti', '#his-desti'];
+const SELECTS_RADIO = ['#por-desti'];
 const SELECTS_CORE = ['#ue-desti', '#gnb-desti', '#sub-desti', '#upf-desti', '#uer-desti', '#tel-desti'];
 function omplirSelects() {
   const omple = (id, llista) => {
@@ -92,6 +93,7 @@ function omplirSelects() {
   // el PC del UPF no té paràmetres propis: els hi passa el core
   omple('#par-desti', ME.destins.filter((d) => (ME.rols || {})[d] !== 'upf'));
   SELECTS_CORE.forEach((id) => omple(id, ME.destins.filter((d) => (ME.rols || {})[d] === 'core')));
+  SELECTS_RADIO.forEach((id) => omple(id, ME.destins.filter((d) => (ME.rols || {})[d] === 'radio')));
 }
 async function refrescaEquips() {
   try {
@@ -129,7 +131,8 @@ function tab(nom) {
   document.querySelectorAll('.tab').forEach((t) => (t.hidden = t.id !== `tab-${nom}`));
   clearInterval(timerEstat); clearInterval(timerLogs); clearInterval(timerUE); clearInterval(timerGnb); clearInterval(timerRadio);
   clearInterval(timerVoip); timerVoip = null; clearInterval(timerUpf);
-  clearInterval(timerStr); clearInterval(timerUer); timerUer = null;
+  clearInterval(timerStr); clearInterval(timerUer); timerUer = null; clearInterval(timerPor); timerPor = null;
+  if (nom === 'portadora') carregaPor();
   if (nom === 'ueransim') carregaUer();
   if (nom === 'telefonia') carregaTel();
   if (nom === 'streaming') { carregaStreaming(); timerStr = setInterval(() => $('#str-auto').checked && !document.hidden && !STR_ENVIANT && carregaStreaming(), 3000); }
@@ -2293,6 +2296,88 @@ async function carregaUer() {
 }
 $('#uer-refresca').addEventListener('click', () => { delete $('#uer-form').dataset.pintat; carregaUer(); });
 $('#uer-desti').addEventListener('change', () => { UER = null; delete $('#uer-form').dataset.pintat; carregaUer(); });
+
+
+// ---------------------------------------------------------------- portadora estreta (experiment Pluto)
+let POR = null, POR_N = 0, POR_UL = [], POR_DESTI = null, POR_MSG = null, POR_OCUPAT = false;
+const horaEp = (t) => (t ? new Date(t * 1000).toLocaleTimeString() : '');
+function pintaPor(t) {
+  const d = POR, box = $('#por-estat');
+  if (!d) return;
+  const admin = ME.rol === 'admin';
+  $('#por-envia').disabled = !admin || !d.activa;
+  $('#por-text').disabled = !admin;
+  if (d.error) { box.replaceChildren(el('section', { class: 'card' }, el('p', { class: 'error' }, d.error))); return; }
+  const e = d.estat || {}, dl = e.dl || {}, ul = e.ul || {};
+  const viu = d.activa && d.estat && !e.vell;
+  const snr = ul.snr_piloto >= 3 ? `${(10 * Math.log10(ul.snr_piloto)).toFixed(1)} dB` : 'no emet';
+  const boto = admin ? el('div', { class: 'accions-cap' },
+    el('button', { type: 'button', class: d.activa ? 'perill' : 'primari', disabled: POR_OCUPAT || (!d.activa && !d.disponible), onclick: async () => {
+      const acc = d.activa ? 'desactiva' : 'activa';
+      if (!confirm(acc === 'activa'
+        ? 'Reiniciar la gNB en mode portadora? Els mòbils es desconnecten uns segons i el PDSCH/PUSCH dels usuaris queda limitat als PRB 0-46.'
+        : 'Tornar la gNB al mode normal? Els mòbils es desconnecten uns segons.')) return;
+      POR_OCUPAT = true; POR_MSG = acc === 'activa' ? 'Reiniciant la gNB en mode portadora…' : 'Tornant la gNB al mode normal…'; pintaPor(t);
+      try { const r = await api('POST', `/api/portadora/${t}`, { accio: acc }); POR_MSG = r.ok ? null : `Error en reiniciar la gNB: ${r.output || r.rc}`; }
+      catch (x) { POR_MSG = x.message; }
+      POR_OCUPAT = false; carregaPor(true);
+    } }, d.activa ? 'Torna al mode normal' : 'Activa el mode portadora')) : null;
+  box.replaceChildren(el('section', { class: 'card' },
+    el('div', { class: 'cap-card' }, el('h2', {}, punt(viu ? 'ok' : d.activa ? 'warn' : '', ''), 'Estat de la gNB'), boto),
+    POR_MSG ? el('p', { class: POR_OCUPAT ? 'nota' : 'error' }, POR_MSG) : null,
+    !d.disponible ? el('p', { class: 'warn' }, 'Aquesta ràdio no té la gNB amb portadora (imatge ocudu/gnb:portadora i portadora/docker-compose.portadora.yml).') : null,
+    el('p', {}, d.activa ? (viu ? 'Mode portadora actiu: la gNB emet el missatge i escolta el Pluto.' : 'Mode portadora activat, però la gNB encara no dona senyals (arrencant?).')
+      : 'Mode normal: la gNB no emet cap portadora. Activa el mode portadora per provar-ho.'),
+    d.activa ? el('div', { class: 'xifres' }, [
+      [d.missatge_dl || e.mensaje_dl || '—', 'missatge que s\'envia al Pluto'],
+      [String(dl.tramas ?? '—'), 'trames enviades'],
+      [String(ul.tramas_ok ?? '—'), 'missatges rebuts del Pluto'],
+      [snr, 'senyal del Pluto ara'],
+    ].map(([v, et]) => el('div', { class: 'xifra' }, el('span', { class: 'xifra-valor mono' }, v), el('span', { class: 'xifra-etiqueta' }, et)))) : null));
+  const ul_ = $('#por-ul');
+  ul_.replaceChildren(...(POR_UL.length ? POR_UL.map((m) => el('li', {}, el('b', { class: 'mono' }, m.text), ' ',
+    el('span', { class: 'nota' }, `${horaEp(m.t)} · ${m.veces} ${m.veces === 1 ? 'trama' : 'trames'}`)))
+    : [el('li', { class: 'nota' }, d.activa ? 'Encara res. Envia un missatge des del programa del Pluto.' : 'Activa el mode portadora per rebre.')]));
+  info('portadora', 'com', el('h3', {}, 'Com funciona'),
+    nota('La gNB reserva els PRB 47-50 (els usuaris no hi van) i hi posa un pilot i un to de dades entre 16 (4 bits per símbol OFDM). El Pluto només ha de fer una FFT de 128 punts: no necessita la sincronització 5G.'),
+    nota('En sentit contrari, el Pluto emet en la mateixa franja amb molt poca potència: pilot i un to entre 17 amb símbols de 10 ms, i la gNB el descodifica en els seus slots de pujada. Cada caràcter triga 20 ms.'),
+    nota('El programa del Pluto és a ~/Escritorio/5g/portadora_pluto: ./pluto_gui.sh i obre http://localhost:8091.'));
+}
+async function carregaPor(sol) {
+  omplirSelects();
+  const t = $('#por-desti').value;
+  if (!t) { $('#por-estat').replaceChildren(el('p', { class: 'error' }, 'Cap ràdio accessible.')); return; }
+  if (t !== POR_DESTI) { POR_DESTI = t; POR_N = 0; POR_UL = []; POR = null; }
+  const n0 = POR_N;
+  try {
+    const d = await api('GET', `/api/portadora/${t}?desde=${POR_N}`);
+    if (t !== $('#por-desti').value) return;
+    if (d.total_ul < POR_N) POR_N = 0;                // ul.log s'ha buidat
+    for (const m of d.ul) {
+      if (n0 === 0 && d.ul.length > 30 && m.n < d.total_ul - 30) continue;   // primera lectura: només els últims
+      const ult = POR_UL[0];
+      if (ult && ult.text === m.text && m.t - ult.t < 15) { ult.veces++; ult.t = m.t; } else POR_UL.unshift({ text: m.text, t: m.t, veces: 1 });
+    }
+    POR_UL.length = Math.min(POR_UL.length, 100);
+    POR_N = d.total_ul;
+    POR = d;
+  } catch (e) { POR = { error: e.message }; }
+  pintaPor(t);
+  if (!sol && !timerPor) timerPor = setInterval(() => !document.hidden && !$('#tab-portadora').hidden && $('#por-auto').checked && carregaPor(true), 1000);
+}
+$('#por-desti').addEventListener('change', () => carregaPor(true));
+$('#por-neteja').addEventListener('click', () => { POR_UL = []; pintaPor($('#por-desti').value); });
+$('#por-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const t = $('#por-desti').value, text = $('#por-text').value.trim();
+  if (!text) return;
+  $('#por-res').className = 'nota'; $('#por-res').textContent = 'Enviant…';
+  try {
+    await api('POST', `/api/portadora/${t}`, { accio: 'missatge', text });
+    $('#por-res').className = 'ok'; $('#por-res').textContent = `La gNB ja emet «${text}» (canvia en menys d'un segon).`;
+  } catch (e) { $('#por-res').className = 'error'; $('#por-res').textContent = e.message; }
+  carregaPor(true);
+});
 
 
 inici();
