@@ -1,0 +1,3 @@
+# Preferències del perfil 5G de la pràctica 1 (la resta, per defecte)
+nameres.network_name: TRUE
+nameres.use_external_name_resolver: FALSE

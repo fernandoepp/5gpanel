@@ -1,0 +1,19 @@
+# Fitxer hosts del perfil 5G del Wireshark (pràctica 1): posa nom a les IP dels contenidors.
+# IP per defecte de docker_open5gs (Supreeth). Si a la teva màquina són diferents,
+# genera'l amb les IP reals:  sudo ./captura.sh perfil
+172.22.0.1       docker-gw
+172.22.0.2       mongo
+172.22.0.7       smf
+172.22.0.8       upf
+172.22.0.10      amf
+172.22.0.11      ausf
+172.22.0.12      nrf
+172.22.0.13      udm
+172.22.0.14      udr
+172.22.0.23      nr_gnb
+172.22.0.24      nr_ue
+172.22.0.26      webui
+172.22.0.27      pcf
+172.22.0.28      nssf
+172.22.0.29      bsf
+172.22.0.35      scp
