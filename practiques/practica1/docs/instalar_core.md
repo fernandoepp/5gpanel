@@ -136,18 +136,18 @@ A més, a `sa-deploy.yaml` posa a la xarxa del nucli l'opció
 - Mira el registre de l'AMF (que escolti el 38412) i de l'SMF (que estigui associat amb l'UPF per
   PFCP). Avisa si l'AMF té el PLMN sense substituir.
 
-### 8. UERANSIM i perfil del Wireshark
-- Copia (o descarrega de GitHub) les eines internes `ueransim.sh`, `captura.sh` i `alta_abonat.sh`
-  a `~/practica5g/eines/`. L'alumne no les fa servir: treballa amb ordres de `docker`, `tcpdump` i
-  la WebUI. Si hi havia versions anteriors a `~/practica5g/`, les esborra.
+### 8. UERANSIM
+- Copia (o descarrega de GitHub) les eines internes `ueransim.sh` i `alta_abonat.sh` a
+  `~/practica5g/eines/`. L'alumne no les fa servir: treballa amb ordres de `docker`, `tcpdump` i
+  la WebUI. Si hi havia versions anteriors a `~/practica5g/` (també `captura.sh`), les esborra.
 - `eines/ueransim.sh prepara` ([docs/ueransim.md](ueransim.md)): descarrega la imatge de UERANSIM,
   hi afegeix iperf3, traceroute, tcpdump i curl i genera `~/practica5g/ueransim/.env` i
   `ueransim.yaml`. **No l'arrenca**: l'alumne arrenca primer la gNB i després el mòbil:
   `cd ~/practica5g/ueransim && docker compose up -d nr_gnb` i `docker compose up -d nr_ue`.
-- `eines/captura.sh perfil` ([docs/captura.md](captura.md)): genera el perfil del Wireshark a
-  `~/practica5g/wireshark/perfil_5G` amb les IP reals dels contenidors.
 - No dona d'alta cap abonat: a la pràctica, l'alumne el dona d'alta a la WebUI.
-- Al final mostra un resum amb la WebUI, les ordres útils i com gravar (`tcpdump -i br-5g`).
+- No prepara res per al Wireshark: l'alumne grava amb `sudo tcpdump -i br-5g -w fitxer.pcap`, porta
+  el fitxer al PC amb `scp` i l'obre amb el Wireshark de Windows.
+- Al final mostra un resum amb la WebUI, les ordres útils i com gravar.
 
 ## Què queda a la màquina
 
@@ -156,10 +156,9 @@ A més, a `sa-deploy.yaml` posa a la xarxa del nucli l'opció
 /etc/modules-load.d/sctp.conf         mòdul sctp a cada arrencada
 ~/practica5g/
 ├── instalar_core.sh
-├── eines/                            ueransim.sh  captura.sh  alta_abonat.sh (ús intern)
+├── eines/                            ueransim.sh  alta_abonat.sh (ús intern)
 ├── docker_open5gs/                   el nucli (sa-deploy.yaml, .env, una carpeta per NF)
-├── ueransim/                         .env, ueransim.yaml i supreeth/ (gNB i mòbil simulats)
-└── wireshark/perfil_5G/              perfil del Wireshark (hosts, HTTP/2 al port 7777)
+└── ueransim/                         .env, ueransim.yaml i supreeth/ (gNB i mòbil simulats)
 ```
 
 Contenidors: `mongo webui nrf scp ausf udr udm smf upf amf pcf bsf nssf`, a la xarxa Docker
