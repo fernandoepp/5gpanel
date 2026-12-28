@@ -6,24 +6,28 @@ un abonat i hi connecta un mòbil simulat amb UERANSIM, a la mateixa màquina.
 
 | Script | Què fa | Explicació detallada |
 |---|---|---|
-| `instalar_core.sh` | Instal·la Docker, descarrega el nucli, n'esborra el que no és 5G, el configura amb el PLMN/TAC del grup i l'arrenca | [docs/instalar_core.md](docs/instalar_core.md) |
-| `alta_abonat.sh` | Dona d'alta (o llista, o esborra) abonats a la base de dades del nucli | [docs/alta_abonat.md](docs/alta_abonat.md) |
-| `ueransim.sh` | Prepara i arrenca la gNB i el mòbil simulats dins la xarxa del nucli | [docs/ueransim.md](docs/ueransim.md) |
-| `captura.sh` | Grava el trànsit entre NF per al Wireshark i en genera el perfil | [docs/captura.md](docs/captura.md) |
+| `instalar_core.sh` | Instal·la Docker, descarrega el nucli, n'esborra el que no és 5G, el configura amb el PLMN/TAC del grup, l'arrenca i deixa preparats UERANSIM i el perfil del Wireshark | [docs/instalar_core.md](docs/instalar_core.md) |
+| `ueransim.sh` | Eina interna: prepara (i, si es vol, arrenca) la gNB i el mòbil simulats dins la xarxa del nucli | [docs/ueransim.md](docs/ueransim.md) |
+| `captura.sh` | Eina interna: genera el perfil del Wireshark (i pot gravar el trànsit entre NF) | [docs/captura.md](docs/captura.md) |
+| `alta_abonat.sh` | Eina interna (professor): dona d'alta, llista o esborra abonats sense la WebUI | [docs/alta_abonat.md](docs/alta_abonat.md) |
 | `wireshark/perfil_5G/` | Perfil del Wireshark (noms dels contenidors i HTTP/2 al port 7777) amb les IP per defecte | [docs/captura.md](docs/captura.md) |
+
+L'alumne només executa `instalar_core.sh`; la resta de la pràctica es fa amb la WebUI i ordres de
+`docker` i `tcpdump`. Les eines internes queden a `~/practica5g/eines/`.
 
 ## Inici ràpid (a la màquina virtual)
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/fernandoepp/5gpanel/main/practiques/practica1/instalar_core.sh
 sudo bash instalar_core.sh          # grup X -> PLMN 0010X, TAC X
-cd ~/practica5g
-sudo ./alta_abonat.sh               # mòbil simulat: IMSI 0010X0000000100
-sudo ./ueransim.sh arrenca          # gNB + mòbil simulats
-sudo ./captura.sh perfil            # perfil del Wireshark
+# abonat a la WebUI (http://IP:9999): IMSI 0010X0000000100, K i OP de prova (tipus OP)
+cd ~/practica5g/ueransim
+docker compose up -d nr_gnb         # gNB simulada
+docker compose up -d nr_ue          # mòbil simulat
+sudo tcpdump -i br-5g -w captura.pcap   # gravar la xarxa del nucli
 ```
 
-Requisits de la màquina virtual: Ubuntu Server 24.04 LTS (x86_64), 2 processadors o més, 4 GB de
+Requisits de la màquina virtual: Ubuntu Server 24.04 LTS o posterior (x86_64), 2 processadors o més, 4 GB de
 memòria o més, 25 GB de disc i accés a Internet.
 
 ## Regla

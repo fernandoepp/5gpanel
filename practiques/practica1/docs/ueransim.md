@@ -10,6 +10,18 @@ dos contenidors dins la xarxa Docker del nucli:
 | `nr_ue` | 172.22.0.24 | Mòbil simulat. Es registra a la xarxa i, quan té sessió de dades, crea la interfície `uesimtun0` amb una IP de `192.168.100.0/24` |
 
 ## Ús
+A la pràctica, `instalar_core.sh` el copia a `~/practica5g/eines/` i hi executa `prepara`: l'alumne
+no el fa servir. Arrenca la gNB i el mòbil directament amb Docker, des de `~/practica5g/ueransim`:
+
+```bash
+docker compose up -d nr_gnb       # gNB simulada
+docker compose up -d nr_ue        # mòbil simulat
+docker logs -f nr_gnb             # registre (també nr_ue)
+docker exec -it nr_ue bash        # terminal dins del mòbil
+docker compose stop               # parar-los
+```
+
+Ús directe de l'script (professor, proves):
 
 ```bash
 sudo ./ueransim.sh arrenca        # prepara si cal, arrenca i comprova
@@ -21,7 +33,8 @@ sudo ./ueransim.sh prepara        # només prepara (imatge i fitxers), sense arr
 ```
 Amb `--forcar` (a `prepara` o `arrenca`) torna a generar el `.env` i la imatge.
 
-Abans cal tenir el nucli en marxa (`instalar_core.sh`) i el mòbil donat d'alta (`alta_abonat.sh`).
+Abans cal tenir el nucli en marxa (`instalar_core.sh`) i el mòbil donat d'alta (a la WebUI, amb
+tipus de clau **OP**, o amb `alta_abonat.sh`).
 
 ## `prepara`, pas a pas
 1. **Fitxers de Supreeth**: fa servir `~/practica5g/ueransim/supreeth` (el copia `instalar_core.sh`)
@@ -34,10 +47,12 @@ Abans cal tenir el nucli en marxa (`instalar_core.sh`) i el mòbil donat d'alta 
    - `AMF_IP`: la IP real del contenidor `amf`;
    - `NR_GNB_IP` / `NR_UE_IP`: `.23` i `.24` de la xarxa del nucli;
    - `UE1_IMSI` = `MCC MNC 0000000100`, `UE1_KI`, `UE1_OP`, `UE1_AMF`: **els mateixos que dona
-     d'alta `alta_abonat.sh` per defecte**;
+     d'alta `alta_abonat.sh` per defecte** i els que l'enunciat demana posar a la WebUI;
    - `UPF_ADVERTISE_IP` (la IP de la màquina) i `UPF_IP` (IP interna del contenidor `upf`): vegeu
      «El desviament de les dades»;
-   - `XARXA_NUCLI`: nom de la xarxa Docker del nucli (`docker_open5gs_default`).
+   - `XARXA_NUCLI`: nom de la xarxa Docker del nucli (`docker_open5gs_default`);
+   - `COMPOSE_FILE=ueransim.yaml`: perquè `docker compose` en aquesta carpeta faci servir aquest
+     fitxer sense `-f`. Si el `.env` ja existia i no la tenia, l'afegeix al final.
 3. **`ueransim.yaml`**: el fitxer de Docker Compose amb els dos contenidors. Tots dos munten
    `./supreeth` a `/mnt/ueransim`, llegeixen el `.env`, tenen permisos de xarxa (`NET_ADMIN`,
    `privileged`, per poder crear la interfície `uesimtun0`) i una IP fixa a la xarxa del nucli
