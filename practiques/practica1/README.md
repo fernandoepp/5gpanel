@@ -6,14 +6,15 @@ un abonat i hi connecta un mòbil simulat amb UERANSIM, a la mateixa màquina.
 
 | Script | Què fa | Explicació detallada |
 |---|---|---|
-| `instalar_core.sh` | Instal·la Docker, descarrega el nucli, n'esborra el que no és 5G, el configura amb el PLMN/TAC del grup, l'arrenca i deixa preparats UERANSIM i el perfil del Wireshark | [docs/instalar_core.md](docs/instalar_core.md) |
+| `instalar_core.sh` | Instal·la Docker, descarrega el nucli, n'esborra el que no és 5G, el configura amb el PLMN/TAC del grup, l'arrenca i deixa preparat UERANSIM | [docs/instalar_core.md](docs/instalar_core.md) |
 | `ueransim.sh` | Eina interna: prepara (i, si es vol, arrenca) la gNB i el mòbil simulats dins la xarxa del nucli | [docs/ueransim.md](docs/ueransim.md) |
-| `captura.sh` | Eina interna: genera el perfil del Wireshark (i pot gravar el trànsit entre NF) | [docs/captura.md](docs/captura.md) |
+| `captura.sh` | Opcional (professor): grava el trànsit entre NF i genera un perfil del Wireshark. L'instal·lador ja no el fa servir | [docs/captura.md](docs/captura.md) |
 | `alta_abonat.sh` | Eina interna (professor): dona d'alta, llista o esborra abonats sense la WebUI | [docs/alta_abonat.md](docs/alta_abonat.md) |
-| `wireshark/perfil_5G/` | Perfil del Wireshark (noms dels contenidors i HTTP/2 al port 7777) amb les IP per defecte | [docs/captura.md](docs/captura.md) |
+| `wireshark/perfil_5G/` | Opcional: perfil del Wireshark (noms dels contenidors i HTTP/2 al port 7777) amb les IP per defecte | [docs/captura.md](docs/captura.md) |
 
 L'alumne només executa `instalar_core.sh`; la resta de la pràctica es fa amb la WebUI i ordres de
-`docker` i `tcpdump`. Les eines internes queden a `~/practica5g/eines/`.
+`docker` i `tcpdump`. Les eines internes queden a `~/practica5g/eines/`. Les captures es fan amb `tcpdump` a la màquina
+virtual i s'obren amb el Wireshark del PC.
 
 ## Inici ràpid (a la màquina virtual)
 

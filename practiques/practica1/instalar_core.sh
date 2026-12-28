@@ -20,8 +20,7 @@
 #     5. Configura el .env: PLMN 001 0X i TAC X del grup, IP de la màquina.
 #     6. Descarrega les imatges ja fetes (o, si no pot, les compila).
 #     7. Arrenca el nucli i comprova que funciona.
-#     8. Deixa preparats UERANSIM (gNB i mòbil simulats, sense arrencar) i el
-#        perfil del Wireshark.
+#     8. Deixa preparat UERANSIM (gNB i mòbil simulats, sense arrencar).
 #
 #  Tornar-lo a executar és segur: el que ja està fet no es repeteix i la
 #  configuració es torna a aplicar.
@@ -35,7 +34,7 @@ IMATGE_CORE="docker_open5gs"            # nom que fa servir sa-deploy.yaml
 COMPOSE_FILE="sa-deploy.yaml"           # 5G autònom (SA), sense IMS/VoIP
 URL_SCRIPTS="${P5G_URL_SCRIPTS:-https://raw.githubusercontent.com/fernandoepp/5gpanel/main/practiques/practica1}"
 CONF="/etc/practica5g.conf"
-SCRIPTS_AUX=(alta_abonat.sh ueransim.sh captura.sh)   # eines internes (a ~/practica5g/eines)
+SCRIPTS_AUX=(alta_abonat.sh ueransim.sh)   # eines internes (a ~/practica5g/eines)
 PONT="br-5g"                            # nom fix de la interfície de la xarxa Docker del nucli
 
 # Del projecte de Supreeth només es queda el que necessita el nucli 5G:
@@ -443,9 +442,9 @@ if grep -q 'PFCP associated' < <(docker logs smf 2>&1); then
 fi
 
 # =============================================================================
-pas 8 "UERANSIM i perfil del Wireshark"
+pas 8 "UERANSIM (gNB i mòbil simulats)"
 # =============================================================================
-# Les eines internes (ueransim.sh, captura.sh, alta_abonat.sh) van a $BASE/eines:
+# Les eines internes (ueransim.sh, alta_abonat.sh) van a $BASE/eines:
 # l'alumne treballa amb ordres de docker i tcpdump, no amb aquests scripts.
 EINES="$BASE/eines"
 install -d "$EINES"
@@ -458,6 +457,7 @@ for s in "${SCRIPTS_AUX[@]}"; do
     chmod +x "$EINES/$s"
     rm -f "$BASE/$s"                       # versions anteriors, a l'arrel de la carpeta
 done
+rm -f "$BASE/captura.sh"                   # ja no es fa servir (es grava amb tcpdump)
 if [[ "$DIR_SCRIPT" != "$BASE" ]]; then
     cp -f "$0" "$BASE/instalar_core.sh" 2>/dev/null && chmod +x "$BASE/instalar_core.sh" || true
 fi
@@ -469,11 +469,6 @@ if [[ -x "$EINES/ueransim.sh" ]]; then
 fi
 (( UER_OK )) && info "UERANSIM preparat a $DIR_UER (no s'arrenca fins que l'alumne ho fa)" \
     || avis "UERANSIM no ha quedat preparat: sudo bash $EINES/ueransim.sh prepara"
-if [[ -x "$EINES/captura.sh" ]]; then
-    SUDO_USER="$USUARI" bash "$EINES/captura.sh" perfil >/dev/null 2>&1 \
-        && info "perfil del Wireshark a $BASE/wireshark/perfil_5G" \
-        || avis "no s'ha pogut generar el perfil del Wireshark: sudo bash $EINES/captura.sh perfil"
-fi
 chown -R "$USUARI": "$BASE"
 
 # --- Resum --------------------------------------------------------------------
@@ -499,8 +494,7 @@ cat <<RESUM
     docker compose up -d nr_ue     arrencar el mòbil simulat (abans, dona'l d'alta a la WebUI)
     docker compose stop            parar-los
 
-  Captures:  sudo tcpdump -i $PONT -w fitxer.pcap
-  Perfil del Wireshark:  $BASE/wireshark/perfil_5G
+  Captures:  sudo tcpdump -i $PONT -w fitxer.pcap   (s'obre amb el Wireshark del PC)
 RESUM
 if [[ "${GRUP_DOCKER_NOU:-0}" == 1 ]]; then
     echo
