@@ -1,0 +1,65 @@
+# =============================================================================
+#  Pràctica 2 de xarxes 5G privades - Plantilla de la gNB (ocudu + USRP B210)
+# =============================================================================
+#  1. Copia aquest fitxer amb el nom gnb_grup_X.yml (X = número del grup).
+#  2. Omple tots els camps marcats amb  <-- OMPLE  (escriu el valor just
+#     després dels dos punts, amb un espai: "tac: 3").
+#  3. Porta'l al PC de la ràdio (192.168.1.2) per SSH i engega la gNB:
+#        scp gnb_grup_X.yml alumne@192.168.1.2:
+#        ssh alumne@192.168.1.2
+#        sudo gnb -c gnb_grup_X.yml
+#
+#  Les línies que comencen per # són comentaris: ocudu no les llegeix.
+# =============================================================================
+
+# --- Connexió amb el nucli (AMF, interfície N2) ------------------------------
+cu_cp:
+  amf:
+    addrs:                       # <-- OMPLE  IP de la màquina virtual del nucli del grup
+    port: 38412                  # port SCTP de l'AMF (NGAP)
+    bind_addrs: 192.168.1.2      # IP del PC de la ràdio (no la canviïs)
+    supported_tracking_areas:
+      - tac:                     # <-- OMPLE  TAC del grup (el mateix que al nucli)
+        plmn_list:
+          - plmn: ""             # <-- OMPLE  PLMN del grup entre cometes: MCC + MNC (5 xifres)
+            tai_slice_support_list:
+              - sst: 1           # slice per defecte (eMBB)
+
+# --- Ràdio: USRP B210 ---------------------------------------------------------
+ru_sdr:
+  device_driver: uhd             # controlador de les USRP d'Ettus (UHD)
+  device_args: type=b200,num_recv_frames=64,num_send_frames=64
+  srate:                         # <-- OMPLE  freqüència de mostreig en MHz (depèn de l'ample de banda)
+  otw_format: sc12               # mostres de 12 bits pel cable USB 3.0
+  tx_gain:                       # <-- OMPLE  guany de transmissió en dB (rang de la B210)
+  rx_gain:                       # <-- OMPLE  guany de recepció en dB (rang de la B210)
+
+# --- Cel·la 5G ----------------------------------------------------------------
+cell_cfg:
+  dl_arfcn:                      # <-- OMPLE  NR-ARFCN de la freqüència central del canal
+  band:                          # <-- OMPLE  banda NR (només el número: 77, 78...)
+  channel_bandwidth_MHz:         # <-- OMPLE  ample de banda del canal en MHz
+  common_scs:                    # <-- OMPLE  separació entre subportadores en kHz
+  plmn: ""                       # <-- OMPLE  el mateix PLMN de dalt, entre cometes
+  tac:                           # <-- OMPLE  el mateix TAC de dalt
+  pci:                           # <-- OMPLE  identificador físic de la cel·la (posa-hi el número del grup)
+
+# El rellotge de la B210 no és perfecte: l'estimador de canal compensa l'error de freqüència.
+expert_phy:
+  pusch_channel_estimator_td_strategy: average
+  pusch_channel_estimator_cfo_compensation: true
+
+# Mètriques de cada mòbil a la consola, una línia per segon (tecla t per amagar-les o mostrar-les)
+metrics:
+  autostart_stdout_metrics: true
+
+# Registre de la gNB i captura NGAP (al PC de la ràdio)
+log:
+  filename: /tmp/gnb.log
+  all_level: warning
+  ngap_level: info
+  rrc_level: info
+
+pcap:
+  ngap_enable: true
+  ngap_filename: /tmp/gnb_ngap.pcap
