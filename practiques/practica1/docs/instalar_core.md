@@ -107,9 +107,15 @@ Canvia (o afegeix) aquestes variables:
 | `TAC` | `X` | Àrea de seguiment que serveix l'AMF |
 | `UPF_ADVERTISE_IP` | IP de la màquina | Adreça on la ràdio ha d'enviar les dades dels mòbils (N3) |
 | `NETWORK_NAME` | `5GPrivada-GX` | Nom de la xarxa que l'AMF envia al mòbil |
+| `COMPOSE_FILE` | `sa-deploy.yaml` | Fitxer que fa servir `docker compose` en aquesta carpeta: n'hi ha prou amb `docker compose ps` o `docker compose restart`, sense `-f` |
 
 La resta (adreces dels contenidors a la xarxa `172.22.0.0/24`, rang d'IP dels mòbils
 `192.168.100.0/24`...) queda com al projecte original.
+
+A més, a `sa-deploy.yaml` posa a la xarxa del nucli l'opció
+`com.docker.network.bridge.name: br-5g`: a la màquina, la xarxa Docker és la interfície `br-5g`
+(en lloc de `br-` + 12 caràcters de l'identificador). Per gravar-la n'hi ha prou amb
+`sudo tcpdump -i br-5g -w fitxer.pcap`.
 
 ### 6. Imatges Docker
 - Descarrega la imatge **ja feta** `ghcr.io/herlesupreeth/docker_open5gs:master` (uns 550 MB) i li
@@ -122,16 +128,26 @@ La resta (adreces dels contenidors a la xarxa `172.22.0.0/24`, rang d'IP dels m�
 
 ### 7. Arrencada i comprovació
 - Si UERANSIM estava en marxa, el para (va enganxat a la xarxa del nucli i no deixaria refer-la).
+- Si la xarxa del nucli ja existia sense el nom `br-5g` (instal·lacions anteriors), para el nucli
+  perquè `up` la torni a crear amb el nom nou.
 - `docker compose -f sa-deploy.yaml up -d`: arrenca 13 contenidors: `mongo webui nrf scp ausf udr
   udm smf upf amf pcf bsf nssf`.
 - Espera que tots estiguin en marxa (fins a 60 s) i que la WebUI respongui al port 9999 (fins a 90 s).
 - Mira el registre de l'AMF (que escolti el 38412) i de l'SMF (que estigui associat amb l'UPF per
   PFCP). Avisa si l'AMF té el PLMN sense substituir.
 
-### 8. Scripts de la pràctica
-Deixa a `~/practica5g` els altres scripts: `alta_abonat.sh`, `ueransim.sh` i `captura.sh` (els copia
-si són al costat de `instalar_core.sh`, o els descarrega de GitHub), i una còpia del mateix
-`instalar_core.sh`. Al final mostra un resum amb la WebUI, les ordres útils i els passos següents.
+### 8. UERANSIM i perfil del Wireshark
+- Copia (o descarrega de GitHub) les eines internes `ueransim.sh`, `captura.sh` i `alta_abonat.sh`
+  a `~/practica5g/eines/`. L'alumne no les fa servir: treballa amb ordres de `docker`, `tcpdump` i
+  la WebUI. Si hi havia versions anteriors a `~/practica5g/`, les esborra.
+- `eines/ueransim.sh prepara` ([docs/ueransim.md](ueransim.md)): descarrega la imatge de UERANSIM,
+  hi afegeix iperf3, traceroute, tcpdump i curl i genera `~/practica5g/ueransim/.env` i
+  `ueransim.yaml`. **No l'arrenca**: l'alumne arrenca primer la gNB i després el mòbil:
+  `cd ~/practica5g/ueransim && docker compose up -d nr_gnb` i `docker compose up -d nr_ue`.
+- `eines/captura.sh perfil` ([docs/captura.md](captura.md)): genera el perfil del Wireshark a
+  `~/practica5g/wireshark/perfil_5G` amb les IP reals dels contenidors.
+- No dona d'alta cap abonat: a la pràctica, l'alumne el dona d'alta a la WebUI.
+- Al final mostra un resum amb la WebUI, les ordres útils i com gravar (`tcpdump -i br-5g`).
 
 ## Què queda a la màquina
 
@@ -139,15 +155,17 @@ si són al costat de `instalar_core.sh`, o els descarrega de GitHub), i una còp
 /etc/practica5g.conf                  grup, PLMN, TAC, IP, usuari, carpeta
 /etc/modules-load.d/sctp.conf         mòdul sctp a cada arrencada
 ~/practica5g/
-├── instalar_core.sh  alta_abonat.sh  ueransim.sh  captura.sh
+├── instalar_core.sh
+├── eines/                            ueransim.sh  captura.sh  alta_abonat.sh (ús intern)
 ├── docker_open5gs/                   el nucli (sa-deploy.yaml, .env, una carpeta per NF)
-└── ueransim/supreeth/                fitxers de UERANSIM de Supreeth
+├── ueransim/                         .env, ueransim.yaml i supreeth/ (gNB i mòbil simulats)
+└── wireshark/perfil_5G/              perfil del Wireshark (hosts, HTTP/2 al port 7777)
 ```
 
 Contenidors: `mongo webui nrf scp ausf udr udm smf upf amf pcf bsf nssf`, a la xarxa Docker
-`docker_open5gs_default` (172.22.0.0/24). Ports oberts a la màquina: 9999/tcp (WebUI),
+`docker_open5gs_default` (172.22.0.0/24), que a la màquina és la interfície `br-5g`. Ports oberts a la màquina: 9999/tcp (WebUI),
 38412/sctp (AMF) i 2152/udp (UPF). Els contenidors **no** arrenquen sols si es reinicia la
-màquina: `cd ~/practica5g/docker_open5gs && docker compose -f sa-deploy.yaml up -d`.
+màquina: `cd ~/practica5g/docker_open5gs && docker compose up -d`.
 
 ## Tornar-lo a executar
 És segur: no torna a descarregar res que ja hi sigui, torna a aplicar la configuració del grup i
@@ -155,8 +173,8 @@ la IP (per exemple, si la IP ha canviat) i rearrenca el nucli. Els abonats es co
 volum de la base de dades).
 
 ## Què NO fa
-- No instal·la l'agent ni el panell web (`panel5g`), ni UERANSIM (això és `ueransim.sh`), ni dona
-  d'alta cap abonat (això és `alta_abonat.sh`).
+- No instal·la l'agent ni el panell web (`panel5g`), no arrenca UERANSIM (només el deixa preparat)
+  i no dona d'alta cap abonat.
 - No canvia la configuració de xarxa de la màquina (la IP es fixa en instal·lar Ubuntu).
 - No toca `smf.yaml` ni `upf.yaml`: hi continua definida la xarxa de dades `ims`, però sense VoIP
   no la fa servir cap mòbil.

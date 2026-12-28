@@ -121,7 +121,7 @@ escriure_env() {
         [[ -f "$ENV" ]] && cp -p "$ENV" "$ENV.anterior"
         cat > "$ENV" <<ENV
 # UERANSIM: gNB i mòbil 5G simulats. Generat per ueransim.sh el $(date '+%F %T').
-# Pots canviar valors; per aplicar-los:  sudo ./ueransim.sh arrenca
+# Pots canviar valors; per aplicar-los:  docker compose up -d --force-recreate
 # El PLMN, el TAC i les claus han de coincidir amb el nucli i amb l'abonat donat d'alta.
 
 # PLMN (MCC + MNC) i TAC: els mateixos que el nucli (fitxer .env del nucli)
@@ -136,7 +136,7 @@ AMF_IP=$amf
 NR_GNB_IP=$pre.23
 NR_UE_IP=$pre.24
 
-# Mòbil simulat = abonat del nucli (alta_abonat.sh). Clau K i OP de l'operador:
+# Mòbil simulat = abonat del nucli (s'ha de donar d'alta a la WebUI, tipus OP). Clau K i OP:
 # UERANSIM calcula l'OPc a partir de K i OP. DNN "internet" i slice SST 1.
 UE1_IMSI=$mcc$mnc$MSIN_DEFECTE
 UE1_KI=$K_DEFECTE
@@ -154,9 +154,14 @@ UPF_IP=$upf
 
 # Xarxa Docker del nucli (la fa servir ueransim.yaml)
 XARXA_NUCLI=$xarxa
+
+# Fitxer de docker compose d'aquesta carpeta: així n'hi ha prou amb
+#   docker compose up -d nr_gnb   ·   docker compose up -d nr_ue   ·   docker compose stop
+COMPOSE_FILE=ueransim.yaml
 ENV
         info "generat $ENV"
     fi
+    grep -q '^COMPOSE_FILE=' "$ENV" || printf '\n# Fitxer de docker compose d'"'"'aquesta carpeta\nCOMPOSE_FILE=ueransim.yaml\n' >> "$ENV"
 }
 
 escriure_yml() {
@@ -240,7 +245,7 @@ arrenca() {
         prepara
     fi
     echo "==> Arrencant UERANSIM"
-    abonat_existeix || avis "l'abonat $(val UE1_IMSI) no està donat d'alta al nucli: el mòbil no es podrà registrar (sudo ./alta_abonat.sh)"
+    abonat_existeix || avis "l'abonat $(val UE1_IMSI) no està donat d'alta al nucli: el mòbil no es podrà registrar (dona'l d'alta a la WebUI)"
     modprobe sctp 2>/dev/null || true
     uer up -d --force-recreate --remove-orphans
 
