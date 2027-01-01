@@ -126,7 +126,11 @@ systemctl restart agent5g
 if (( AMB_PANELL )); then (cd "$PANEL_DIR" && PANEL_IP="$PANEL_IP" docker compose up -d --build); fi
 sleep 4
 systemctl --no-pager --lines=0 status ua-capture agent5g | grep -E '●|Active:' || true
-if systemctl is-active -q ua-capture && systemctl is-active -q agent5g; then
+if systemctl is-active -q agent5g && ! systemctl is-active -q ua-capture; then
+  # la captura del User-Agent és opcional (només dona el model del mòbil pel trànsit HTTP): no és un error
+  echo ">> AVISO: ua-capture (modelo del móvil por el User-Agent) no arranca; el resto funciona. Mira: journalctl -u ua-capture -n 20"
+fi
+if systemctl is-active -q agent5g; then
   echo ">> Hecho. Panel: https://$PANEL_IP:8443 (Ctrl+F5): la versión sale en la barra lateral."
   echo "   VoIP: Abonados y VoIP > Servicio de telefonía > Activado (el core 5G no se para)."
   echo "   Radios: en el core, sudo emparella-radio <nombre>; en la radio, sudo agent5g > Renovar el certificado"
@@ -135,7 +139,7 @@ if systemctl is-active -q ua-capture && systemctl is-active -q agent5g; then
   echo "   (pestaña UPF del panel: separar o volver a juntar el UPF)."
 else
   echo ">> ALERTA: algún servicio no ha arrancado. Para volver atrás:"
-  echo "   systemctl disable --now ua-capture; cp $BK/agent5g.py /opt/agent5g/; systemctl restart agent5g"
+  echo "   cp $BK/agent5g.py /opt/agent5g/; systemctl restart agent5g"
   echo "   cp -a $BK/app/. $PANEL_DIR/app/; cp $BK/schema.yaml $BK/panel.yaml $PANEL_DIR/config/"
   echo "   cd $PANEL_DIR && PANEL_IP=$PANEL_IP docker compose up -d --build"
   exit 1
