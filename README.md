@@ -19,8 +19,7 @@ Implementación propia: cada función nueva se apunta aquí (y tiene su apartado
 - Dispositivos: estado en vivo del AMF y del SMF, historial de logs, modelo por TAC o por User-Agent → [Estado en vivo](#estado-en-vivo-del-amf-y-del-smf-core), [Modelo por TAC](#modelo-del-móvil-por-tac), [Modelo por el tráfico](#modelo-del-móvil-por-el-tráfico-opcional-core).
 - Métricas de radio por móvil (CQI, RI, MCS, velocidad, SNR) y gráficos; «No responde» cuando el gNB tiene un móvil que ya no contesta → [Métricas de radio](#métricas-de-radio-por-móvil-gnb-ocudu).
 - Capacidades de cada móvil (UE Capability Information: release, bandas, modulación, MIMO, VoNR), también en reposo → [Capacidades del móvil](#capacidades-del-móvil).
-- Diagnóstico de registro: últimos rechazos del AMF y fallos de autenticación 5G-AKA con la causa 5GMM y una pista de qué revisar (pestaña Estat) → [Diagnóstico e interfaces](#diagnóstico-de-registro-e-interfaces-5g).
-- Mapa de interfaces 5G (N2, N3, N4, N32) con el último evento de cada una y los paquetes del UPF (pestañas Estat y UPF) → [Diagnóstico e interfaces](#diagnóstico-de-registro-e-interfaces-5g).
+- Diagnóstico de registro: últimos rechazos del AMF y fallos de autenticación 5G-AKA con la causa 5GMM y una pista de qué revisar (pestaña Estat) → [Diagnóstico de registro](#diagnóstico-de-registro-5g).
 - Registros de contenedores y ficheros permitidos; copias y auditoría de cada acción.
 
 **Gestión**
@@ -551,8 +550,6 @@ La fitxa de cada dispositivo muestra lo que el móvil declara a la gNB (UE Capab
 ## VoIP siempre con el core
 Con la VoIP activada, el agente del core guarda la preferencia (`/var/lib/agent5g/voip.json`) y cada 30 s arranca los contenedores IMS que falten si el AMF está en marcha (también si el core se ha arrancado a mano o tras reiniciar). Botones Parar/Arrancar por contenedor (los parados a mano no se vuelven a arrancar solos). Si un contenedor se cae en bucle, espera 1, 2, 4… hasta 30 min entre reintentos y el panel dice el motivo (por ejemplo, una base de datos de una versión anterior de Kamailio).
 
-## Diagnóstico de registro e interfaces 5G
+## Diagnóstico de registro 5G
 
 - **Pestaña Estat → «Últimes incidències de registre · AMF»**: los últimos *Registration Reject* y fallos de 5G-AKA que ve el AMF, con la causa 5GMM y qué mirar (p. ej. #20 MAC → K y OP/OPc de la SIM y del abonado; #62 NSSAI → SST/SD del gNB, del AMF y del abonado). Si después el móvil se registra bien, sale como resuelto.
-- **Estat y UPF → «Interfícies 5G»**. Pulsa N2, N3, N4 o N32 para desplegar detalles. N2 muestra el último recuento de gNB del AMF. N4 identifica el último evento PFCP por IP, que puede corresponder a un UPF anterior. N32 aparece si el proyecto incluye SEPP. El color refleja el último evento de señalización disponible y no garantiza conectividad actual.
-- **Tráfico por UPF**. N3 indica paquetes GTP-U acumulados. Las tasas UL y DL se calculan entre dos lecturas de los bytes de las interfaces ogstun* y se animan cuando aumentan. Son medidas de tráfico IP y pueden variar aunque Open5GS publique ceros en N3. El guion indica que faltan muestras válidas.

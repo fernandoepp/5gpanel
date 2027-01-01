@@ -5207,37 +5207,16 @@ def upf_metriques(ip, port=9091):
     return res
 
 
-def pfcp_log(contenidor, n=3000, per_ip=False):
+def pfcp_log(contenidor, n=3000):
     """Darrera associació PFCP que diu el log (Open5GS: "PFCP associated [ip]:8805")."""
     rc, out = run([CFG['docker_bin'], 'logs', '--tail', str(n), '--timestamps', contenidor], timeout=20)
     if rc != 0:
         return None
-    peers = {}
     for l in reversed(out.splitlines()):
         m = re.search(r'PFCP (de-)?associated\s*\[?([0-9a-fA-F.:]+?)\]?(:\d+)?\s*$', l) or \
             re.search(r'PFCP (de-)?associated.*?\[([0-9a-fA-F.:]+)\]', l)
         if m:
-            event = {'associat': not m.group(1), 'ip': m.group(2), 'quan': l.split(' ', 1)[0], 'linia': l[-200:]}
-            if not per_ip:
-                return event
-            peers.setdefault(event['ip'], event)
-    return peers if per_ip else None
-
-
-def interface_event(name):
-    """Última observació del contenidor. No implica connectivitat actual."""
-    pattern = {'amf': r'Number of gNBs is now (\d+)',
-               'sepp': r'(SEPP established|SEPP terminated|FQDN mismatch Sender|Cannot find SEPP Peer Node)'}[name]
-    try:
-        rc, log = run([CFG['docker_bin'], 'logs', '--timestamps', '--tail', '1000', name], timeout=3)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if rc:
-        return None
-    for line in reversed(log.splitlines()):
-        match = re.search(pattern, line)
-        if match:
-            return {'value': match[1], 'ts': line.split(' ', 1)[0] if re.match(r'^\d{4}-', line) else None}
+            return {'associat': not m.group(1), 'ip': m.group(2), 'quan': l.split(' ', 1)[0], 'linia': l[-200:]}
     return None
 
 
@@ -5247,15 +5226,10 @@ def upf_core_estat():
     est = upf_estat_fitxers()
     j = upf_json()
     con = ENLLAC.upfs() if ENLLAC else []
-    peers = pfcp_log('smf', per_ip=True) or {}
-    out = {**est, 'pfcp_peers': peers, 'auto': j.get('auto', True), 'upf_id': j.get('upf_id') if est['mode'] == 'remot' else None,
-           'des_de': j.get('des_de'), 'upfs': con, 'pfcp': next(iter(peers.values()), None), 'rep_upfs': ENLLAC is not None}
-    out['n2'] = interface_event('amf')
-    out['n32'] = interface_event('sepp')
-    env = read_env()
-    out['n32_config'] = any(re.match(r'^  sepp:', line) for line in _read_lines(_compose_path()))
+    out = {**est, 'auto': j.get('auto', True), 'upf_id': j.get('upf_id') if est['mode'] == 'remot' else None,
+           'des_de': j.get('des_de'), 'upfs': con, 'pfcp': pfcp_log('smf'), 'rep_upfs': ENLLAC is not None}
     if est['mode'] == 'local':
-        out['local_ip'] = env.get('UPF_IP')
+        env = read_env()
         if _ip_ok(env.get('UPF_IP')):
             out['metriques'] = upf_metriques(env['UPF_IP'])
     return out
