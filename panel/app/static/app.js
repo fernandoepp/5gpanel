@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v28';
+const VERSIO = 'v29';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -81,7 +81,7 @@ pintaBotoTema();
 // ------------------------------------------------------------ equips (fixos i descoberts)
 const SELECTS_TOTS = ['#log-desti', '#his-desti'];
 const SELECTS_RADIO = ['#por-desti'];
-const SELECTS_CORE = ['#ue-desti', '#gnb-desti', '#sub-desti', '#upf-desti', '#uer-desti', '#tel-desti'];
+const SELECTS_CORE = ['#ue-desti', '#gnb-desti', '#sub-desti', '#upf-desti', '#uer-desti', '#tel-desti', '#ses-desti'];
 function omplirSelects() {
   const omple = (id, llista) => {
     const s = $(id), cur = s.value;
@@ -144,6 +144,7 @@ function tab(nom) {
   if (nom === 'historial') carregaHistorial();
   if (nom === 'gnbs') { carregaGnbs(); timerGnb = setInterval(() => $('#gnb-auto').checked && carregaGnbs(), 10000); }
   if (nom === 'subs') carregaSubs();
+  if (nom === 'sessions') carregaSes();
   if (nom === 'ues') {
     carregaUEs(); timerUE = setInterval(() => $('#ue-auto').checked && carregaUEs(), 10000);
     // les mètriques de ràdio canvien cada segon: es refresquen soles, sense tornar a demanar les fitxes
@@ -1926,6 +1927,138 @@ async function carregaUpf() {
 }
 $('#upf-refresca').addEventListener('click', carregaUpf);
 $('#upf-desti').addEventListener('change', carregaUpf);
+
+// ------------------------------------------------------------ sessions de dades (SMF + PCF)
+// El que talla la connexió (tancar, IP, QoS per defecte) necessita el pegat /pdu-release de l'SMF;
+// sense pegat, la IP i la QoS es desen a l'abonat i valen a la propera sessió. Els fluxos
+// dedicats van pel PCF (N5) i no tallen res.
+let SES_ENVIANT = false;
+const sesMbps = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
+async function sesAccio(t, cos, confirma) {
+  if (confirma && !confirm(confirma)) return;
+  SES_ENVIANT = true;
+  const box = $('#ses-estat');
+  box.replaceChildren(nota('Aplicant…'));
+  try {
+    const r = await api('POST', `/api/sessions/${t}`, cos);
+    const txt = [];
+    if (r.accio === 'tanca') txt.push(r.causa === 39 ? 'Sessió tancada: el mòbil n\'obrirà una de nova de seguida.' : 'Sessió tancada (desactivació normal).');
+    if (r.accio === 'ip') txt.push(r.ipv4 ? `IP fixa ${r.ipv4} desada a l'abonat.` : 'IP fixa treta: tornarà a rebre una IP automàtica.');
+    if (r.accio === 'qos') txt.push('QoS per defecte desada a l\'abonat.');
+    if (r.accio === 'flux') txt.push(`Flux dedicat creat al PCF (${r.id}): el mòbil el rep sense tallar la sessió.`);
+    if (r.accio === 'flux_esborra') txt.push(r.ja_no_hi_era ? 'El PCF ja no tenia aquest flux.' : 'Flux dedicat esborrat.');
+    if (r.tallada && r.accio !== 'tanca') txt.push('La sessió s\'ha tancat perquè el mòbil n\'obri una amb el canvi.');
+    SES_ENVIANT = false;
+    await carregaSes();
+    box.prepend(el('p', { class: 'ok' }, txt.join(' ')));
+    if (r.avis) box.append(el('p', { class: 'warn' }, r.avis));
+    if (r.avis_pegat) box.append(el('p', { class: 'warn' }, r.avis_pegat));
+  } catch (e) {
+    SES_ENVIANT = false;
+    await carregaSes();
+    box.prepend(el('p', { class: 'error' }, e.message));
+  }
+}
+function formSes(t, x, d) {
+  const id = { imsi: x.imsi, psi: x.psi };
+  const sense = !d.pegat;
+  const ara = sense ? 'Desa (valdrà a la propera sessió)' : 'Desa i reconnecta';
+  const avisTall = sense ? '' : '\n\nLa sessió es tancarà i el mòbil n\'obrirà una de nova (tall d\'un o dos segons).';
+  const blocs = [];
+
+  // tancar
+  const bt = el('div', { class: 'fila' },
+    el('button', { type: 'button', disabled: sense, title: 'Causa 39, «reactivation requested»: el mòbil torna a obrir la sessió de seguida',
+      onclick: () => sesAccio(t, { accio: 'tanca', causa: 'reactiva', ...id }, `Tancar la sessió ${x.dnn} de ${x.imsi} perquè en torni a obrir una?`) }, 'Reconnecta'),
+    el('button', { type: 'button', disabled: sense, title: 'Causa 36, desactivació normal',
+      onclick: () => sesAccio(t, { accio: 'tanca', causa: 'desactiva', ...id }, `Desactivar la sessió ${x.dnn} de ${x.imsi}?\n\nMolts mòbils la tornen a obrir sols al cap d'uns segons: perquè no torni, treu-li el DNN o barra l'abonat a Abonats.`) }, 'Desactiva'));
+  blocs.push(el('h3', {}, 'Tancar la sessió'), bt);
+
+  // IP fixa
+  const ip = el('input', { value: x.ipv4 || '', placeholder: 'buit = automàtica', size: 15 });
+  blocs.push(el('h3', {}, 'IP'), el('div', { class: 'fila' },
+    el('label', {}, 'IP fixa ', ip),
+    el('button', { type: 'button', onclick: () => sesAccio(t, { accio: 'ip', ipv4: ip.value.trim(), ...id },
+      `${ip.value.trim() ? `Posar la IP fixa ${ip.value.trim()}` : 'Treure la IP fixa'} a ${x.imsi} (${x.dnn})?${avisTall}`) }, ara)));
+
+  // QoS per defecte
+  const qi = el('input', { type: 'number', min: 1, max: 255, value: (x['5qi'] || [])[0] || 9, size: 4 });
+  const arp = el('input', { type: 'number', min: 1, max: 15, value: 8, size: 3 });
+  const adl = el('input', { type: 'number', min: 0, step: 'any', placeholder: 'Mbps', size: 6 });
+  const aul = el('input', { type: 'number', min: 0, step: 'any', placeholder: 'Mbps', size: 6 });
+  const ambr = () => (adl.value && aul.value ? { downlink: { value: Math.round(sesMbps(adl.value) * 1000), unit: 1 }, uplink: { value: Math.round(sesMbps(aul.value) * 1000), unit: 1 } } : undefined);
+  blocs.push(el('h3', {}, 'QoS per defecte (tota la sessió)'), el('div', { class: 'fila' },
+    el('label', {}, '5QI ', qi), el('label', { title: 'Prioritat ARP: 1 la més alta, 15 la més baixa' }, 'Prioritat ARP ', arp),
+    el('label', { title: 'AMBR de la sessió: màxim de tota la sessió. Buit = no el canvia' }, 'Màxim baixada ', adl),
+    el('label', {}, 'Màxim pujada ', aul),
+    el('button', { type: 'button', onclick: () => sesAccio(t, { accio: 'qos', qos_index: Number(qi.value), arp_priority: Number(arp.value), ambr: ambr(), ...id },
+      `Canviar la QoS per defecte de ${x.imsi} (${x.dnn}) a 5QI ${qi.value}?${avisTall}`) }, ara)));
+
+  // flux dedicat (N5, sense tall)
+  const q5 = el('select', {}, (d.qos_5qi || [1, 2]).map((n) => el('option', { value: n }, n === 1 ? '1 (veu)' : n === 2 ? '2 (vídeo)' : String(n))));
+  const mdl = el('input', { type: 'number', min: 0, step: 'any', value: 1, size: 6 });
+  const mul = el('input', { type: 'number', min: 0, step: 'any', value: 1, size: 6 });
+  const gdl = el('input', { type: 'number', min: 0, step: 'any', placeholder: '= màxima', size: 6 });
+  const gul = el('input', { type: 'number', min: 0, step: 'any', placeholder: '= màxima', size: 6 });
+  const pr = el('select', {}, [['ip', 'tots'], ['udp', 'UDP'], ['tcp', 'TCP'], ['icmp', 'ICMP']].map(([v, n]) => el('option', { value: v }, n)));
+  const rem = el('input', { placeholder: 'qualsevol', size: 15 });
+  const port = el('input', { type: 'number', min: 1, max: 65535, placeholder: 'tots', size: 6 });
+  blocs.push(el('h3', {}, 'Flux dedicat, sense tallar'), el('div', { class: 'fila' },
+    el('label', {}, '5QI ', q5),
+    el('label', {}, 'Màxima baixada (Mbps) ', mdl), el('label', {}, 'Màxima pujada (Mbps) ', mul),
+    el('label', {}, 'Garantida baixada ', gdl), el('label', {}, 'Garantida pujada ', gul)),
+  el('div', { class: 'fila' },
+    el('label', {}, 'Protocol ', pr), el('label', { title: 'IP o xarxa de l\'altre extrem (servidor). Buit = qualsevol' }, 'IP remota ', rem),
+    el('label', { title: 'Port de l\'altre extrem (només UDP o TCP)' }, 'Port remot ', port),
+    el('button', { type: 'button', class: 'primari', onclick: () => sesAccio(t, { accio: 'flux', ...id, '5qi': Number(q5.value),
+      mbr_dl: sesMbps(mdl.value), mbr_ul: sesMbps(mul.value), gbr_dl: sesMbps(gdl.value), gbr_ul: sesMbps(gul.value),
+      proto: pr.value, remot: rem.value.trim(), port: port.value ? Number(port.value) : null }) }, 'Afegeix el flux')));
+  if ((x.fluxos || []).length) {
+    blocs.push(el('table', { class: 'taula-neta' }, el('tbody', {}, x.fluxos.map((f) => el('tr', {},
+      el('td', {}, `5QI ${f['5qi']}`),
+      el('td', {}, `${f.mbr_dl}/${f.mbr_ul} Mbps màx.${f.gbr_dl || f.gbr_ul ? ` · ${f.gbr_dl || f.mbr_dl}/${f.gbr_ul || f.mbr_ul} garantits` : ''}`),
+      el('td', {}, `${f.proto === 'ip' ? 'tots' : f.proto.toUpperCase()} ${f.remot === 'any' ? 'qualsevol' : f.remot}${f.port ? ':' + f.port : ''}`),
+      el('td', { class: 'nota' }, f.usuari ? `${f.usuari} · ${horaCurta(f.ts)}` : horaCurta(f.ts)),
+      el('td', {}, el('button', { type: 'button', onclick: () => sesAccio(t, { accio: 'flux_esborra', id: f.id }, 'Esborrar aquest flux dedicat? El trànsit torna al flux per defecte.') }, 'Esborra')))))));
+  }
+  blocs.push(nota(`Slice: no es pot canviar dins d'una sessió. Canvia'l a Abonats i torna a registrar el mòbil (mode avió): el mòbil només demana slices que admet.`));
+  return el('details', {}, el('summary', {}, 'Canvia'), ...blocs);
+}
+async function carregaSes() {
+  if (SES_ENVIANT) return;
+  const t = $('#ses-desti').value, box = $('#ses-estat'), llista = $('#ses-llista');
+  if (!t) { box.replaceChildren(nota('No hi ha cap core.')); llista.replaceChildren(); return; }
+  let d;
+  try { d = await api('GET', `/api/sessions/${t}`); }
+  catch (e) { box.replaceChildren(el('p', { class: 'error' }, e.message)); llista.replaceChildren(); return; }
+  box.replaceChildren(...[
+    d.error ? el('p', { class: 'error' }, d.error) : null,
+    d.pegat ? null : el('p', { class: 'warn' }, 'L\'SMF no té el pegat per tancar sessions: tancar-les no es pot, i la IP i la QoS per defecte es desen a l\'abonat però no valen fins a la propera sessió (mode avió al mòbil). Els fluxos dedicats sí que funcionen.')].filter(Boolean));
+  const ses = d.sessions || [];
+  const obert = new Set([...llista.querySelectorAll('details[open]')].map((x) => x.dataset.clau));
+  const files = ses.map((x) => {
+    const clau = `${x.imsi}:${x.psi}`;
+    const f = formSes(t, x, d);
+    f.dataset.clau = clau;
+    if (obert.has(clau)) f.open = true;
+    return el('div', { class: 'card' },
+      el('h2', {}, `${x.imsi} · ${x.dnn}`),
+      kv([
+        ['Sessió (PSI)', String(x.psi)],
+        ['IP', [x.ipv4, x.ipv6].filter(Boolean).join(' / ') || '—'],
+        ['Slice', x.sst ? `SST ${x.sst}${x.sd ? ` · SD ${x.sd}` : ''}` : null],
+        ['Fluxos QoS (5QI)', (x['5qi'] || []).join(', ') || null],
+        ['Estat', x.estat === 'inactive' ? 'oberta (en repòs)' : x.estat === 'active' ? 'oberta (activa)' : x.estat || null],
+        ['UPF', x.upf],
+      ]), f);
+  });
+  llista.replaceChildren(...(files.length ? files : [nota('Cap sessió oberta.')]));
+  info('sessions', 'que', nota('Reconnecta tanca la sessió amb la causa 39 («reactivation requested»): el mòbil n\'obre una de nova al moment. Desactiva fa servir la causa 36 (desactivació normal). Tots dos necessiten el pegat /pdu-release de l\'SMF.'),
+    nota('La IP i el slice no poden canviar dins d\'una sessió (norma 3GPP): es desa el valor a l\'abonat i es reconnecta. Open5GS no aparta les IP fixes del repartiment automàtic: fes servir la part alta de la xarxa dels mòbils' + (Object.keys(d.subxarxes || {}).length ? ` (${Object.entries(d.subxarxes).map(([k, v]) => `${k}: ${v}`).join(', ')})` : '') + '.'),
+    nota('Els fluxos dedicats es demanen al PCF per la interfície N5, com fa l\'IMS amb les trucades: el mòbil rep una modificació de la sessió amb un flux nou (5QI, velocitat garantida i màxima) per al trànsit indicat, i la resta segueix pel flux per defecte. El PCF només accepta el 5QI 1 i 2, i els que tingui a qos_profiles de pcf.yaml. Es perden quan la sessió es tanca.'));
+}
+$('#ses-refresca').addEventListener('click', carregaSes);
+$('#ses-desti').addEventListener('change', carregaSes);
 
 // ------------------------------------------------------------ telefonia
 // SMS, trucades amb missatge, troncal SIP i APK. L'agent ho valida tot; la contrasenya de la

@@ -3645,6 +3645,391 @@ def estat5g():
     return out
 
 
+# ---------------------------------------------------------------- sessions PDU en calent (SMF + PCF)
+# Què es pot canviar d'una sessió oberta (Open5GS f87da618, el que fixa docker_open5gs):
+#  - QoS sense tall: un flux dedicat (5QI propi, velocitat garantida i màxima) per a un trànsit
+#    concret, demanat al PCF per la interfície N5 (Npcf_PolicyAuthorization, la que fa servir el
+#    P-CSCF en VoNR). El PCF avisa l'SMF i l'SMF envia al mòbil "PDU Session Modification".
+#    Cal una regla PCC a l'abonat amb el mateix 5QI (el PCF la fa servir de plantilla): l'agent
+#    l'afegeix si no hi és. 5QI 1 (veu) i 2 (vídeo) sempre; d'altres, si pcf.yaml té qos_profiles.
+#  - IP i slice: no canvien mai dins d'una sessió (3GPP). Es desa el valor nou a l'abonat i es
+#    tanca la sessió amb la causa 39 "reactivation requested": el mòbil n'obre una altra de seguida.
+#  - Tancar sessions: Open5GS no ho ofereix des de fora. Cal el pegat de l'SMF que afegeix
+#    GET /pdu-release?supi=imsi-...&psi=N&cause=39|36 al servidor de mètriques (port 9091).
+#    Sense pegat, el panell ho diu i les dades de l'abonat es desen igualment (valen per a la
+#    propera sessió: mode avió al mòbil).
+SES_QOS_FILE = '/var/lib/agent5g/sessions_qos.json'
+SES_PEGAT = {'ts': 0.0, 'valor': None}
+SES_CAUSES = {'reactiva': 39, 'desactiva': 36}
+SES_PROTOS = {'udp': '17', 'tcp': '6', 'icmp': 'icmp', 'ip': 'ip'}
+
+
+def ses_permes():
+    return CFG.get('role') == 'core' and 'smf' in CFG.get('containers', [])
+
+
+def _ses_o5gs_get(nf, path, timeout=5):
+    base = _o5gs_base(nf)
+    with _O5GS.open(f'{base}{path}', timeout=timeout) as r:
+        return r.status, r.read().decode('utf-8', 'replace')
+
+
+def ses_pegat(forca=False):
+    """True si l'SMF té el pegat /pdu-release (sense arguments respon JSON amb un error)."""
+    if not forca and time.time() - SES_PEGAT['ts'] < 60 and SES_PEGAT['valor'] is not None:
+        return SES_PEGAT['valor']
+    try:
+        _, txt = _ses_o5gs_get('smf', '/pdu-release')
+        v = txt.lstrip().startswith('{')
+    except urllib.error.HTTPError:
+        v = False                       # Open5GS sense pegat: 400 "Bad Request"
+    except (OSError, LookupError, ValueError):
+        return False                    # SMF aturat: no es desa a la memòria cau
+    SES_PEGAT.update(ts=time.time(), valor=v)
+    return v
+
+
+def _ses_load():
+    try:
+        with open(SES_QOS_FILE) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _ses_save(d):
+    os.makedirs(os.path.dirname(SES_QOS_FILE), exist_ok=True)
+    tmp = SES_QOS_FILE + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(d, f, indent=1)
+    os.replace(tmp, SES_QOS_FILE)
+
+
+def _ses_actives():
+    return [p for x in _o5gs_items('smf', '/pdu-info') if isinstance(x, dict) for p in _o5gs_pdus(x)]
+
+
+def _ses_busca(imsi, psi):
+    imsi, psi = str(imsi or ''), psi
+    if not re.fullmatch(r'[0-9]{6,15}', imsi) or not isinstance(psi, int) or not 1 <= psi <= 15:
+        raise ValueError('sessió invàlida (IMSI i PSI 1-15)')
+    for p in _ses_actives():
+        if p['imsi'] == imsi and p['psi'] == psi:
+            return p
+    raise ValueError(f'L\'IMSI {imsi} no té la sessió {psi} oberta')
+
+
+def _ses_qos_profiles():
+    """5QI que el PCF accepta per N5: 1 (veu) i 2 (vídeo) pel tipus de mitjà, i els de qos_profiles."""
+    out = {1: {'med': 'AUDIO'}, 2: {'med': 'VIDEO'}}
+    f = os.path.join(CFG['project_dir'], 'pcf', 'pcf.yaml')
+    try:
+        txt = open(f).read()
+    except OSError:
+        return out
+    for ref, qi in re.findall(r'-\s*reference:\s*"?([A-Za-z0-9_.-]+)"?\s*\n\s*qos_index:\s*(\d+)', txt):
+        qi = int(qi)
+        if 1 <= qi <= 255 and qi not in (1, 2):
+            out.setdefault(qi, {'ref': ref})
+    return out
+
+
+def _ses_subnets():
+    """Xarxes dels mòbils per DNN, del .env de docker_open5gs (UE_IPV4_INTERNET, UE_IPV4_IMS...)."""
+    out = {}
+    for k, v in read_env().items():
+        m = re.fullmatch(r'UE_IPV4_([A-Z0-9_]+)', k)
+        if m:
+            try:
+                out[m.group(1).lower()] = ipaddress.ip_network(v.strip(), strict=False)
+            except ValueError:
+                pass
+    return out
+
+
+def ses_list():
+    if not ses_permes():
+        raise LookupError
+    out = {'ts': now(), 'sessions': [], 'error': None, 'pegat': ses_pegat(),
+           'qos_5qi': sorted(_ses_qos_profiles()), 'subxarxes': {k: str(v) for k, v in _ses_subnets().items()}}
+    try:
+        act = _ses_actives()
+    except (OSError, LookupError, ValueError) as e:
+        out['error'] = f'SMF /pdu-info: {type(e).__name__}'
+        return out
+    # els fluxos N5 d'una sessió que ja no hi és (o que té una altra IP) ja no existeixen al PCF
+    fl = _ses_load()
+    vius = {f'{p["imsi"]}:{p["psi"]}:{p["ipv4"]}' for p in act}
+    net = {k: v for k, v in fl.items() if f'{v.get("imsi")}:{v.get("psi")}:{v.get("ipv4")}' in vius}
+    if net != fl:
+        with LOCK:
+            _ses_save(net)
+    for p in act:
+        p['fluxos'] = [{'id': k, **{x: v.get(x) for x in ('5qi', 'mbr_dl', 'mbr_ul', 'gbr_dl', 'gbr_ul',
+                                                         'proto', 'remot', 'port', 'ts', 'usuari')}}
+                       for k, v in net.items() if v.get('imsi') == p['imsi'] and v.get('psi') == p['psi']]
+        out['sessions'].append(p)
+    return out
+
+
+def _ses_release(imsi, psi, causa):
+    if not ses_pegat(forca=True):
+        raise RuntimeError('L\'SMF no té el pegat /pdu-release: Open5GS no deixa tancar sessions des de fora')
+    try:
+        _, txt = _ses_o5gs_get('smf', f'/pdu-release?supi=imsi-{imsi}&psi={int(psi)}&cause={int(causa)}')
+        r = json.loads(txt)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f'SMF /pdu-release: HTTP {e.code}') from None
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f'SMF /pdu-release: {type(e).__name__}') from None
+    if not r.get('ok'):
+        raise RuntimeError(f'L\'SMF no l\'ha tancada: {str(r.get("error") or "?")[:200]}')
+    return r
+
+
+def _ses_sub_set(p, sets=None, unsets=None):
+    """Canvia camps de la sessió (slice + DNN) de l'abonat, sense tocar la resta del document."""
+    filt = [{'s.sst': I32(p['sst'])}, {'d.name': p['dnn']}]
+    filt[0]['s.sd'] = p['sd'] if p.get('sd') else None
+    upd = {}
+    if sets:
+        upd['$set'] = {f'slice.$[s].session.$[d].{k}': v for k, v in sets.items()}
+    if unsets:
+        upd['$unset'] = {f'slice.$[s].session.$[d].{k}': '' for k in unsets}
+    js = (_JS_IN + 'const r = db.subscribers.updateOne({imsi: D.imsi}, D.u, {arrayFilters: D.f});'
+          'const R = {m: r.matchedCount, n: r.modifiedCount};' + _JS_OUT)
+    r = _mongo(js, {'imsi': p['imsi'], 'u': upd, 'f': filt})
+    if not _num(r.get('m')):
+        raise ValueError(f'L\'abonat {p["imsi"]} no existeix')
+    return _num(r.get('n'))
+
+
+def _ses_sub_sessio(p):
+    sub = _get_full(p['imsi'])
+    if not sub:
+        raise ValueError(f'L\'abonat {p["imsi"]} no existeix')
+    for sl in sub.get('slice') or []:
+        if _num(sl.get('sst')) == p['sst'] and (sl.get('sd') or None) == (p.get('sd') or None):
+            for se in sl.get('session') or []:
+                if se.get('name') == p['dnn']:
+                    return sub, se
+    raise ValueError(f'L\'abonat {p["imsi"]} no té el DNN {p["dnn"]} al slice SST {p["sst"]}'
+                     + (f' SD {p["sd"]}' if p.get('sd') else '') + ': canvia-ho a Abonats')
+
+
+def _ses_ip(p, ip):
+    _ses_sub_sessio(p)
+    if not ip:
+        n = _ses_sub_set(p, unsets=['ue.ipv4'])
+        return {'ipv4': None, 'canviat': bool(n)}
+    try:
+        a = ipaddress.IPv4Address(str(ip).strip())
+    except ValueError:
+        raise ValueError('IPv4 invàlida') from None
+    nets = _ses_subnets()
+    net = nets.get(p['dnn'].lower().replace('.', '_').replace('-', '_'))
+    cands = [net] if net else list(nets.values())
+    if cands and not any(a in n for n in cands):
+        raise ValueError(f'{a} no és a la xarxa dels mòbils del DNN {p["dnn"]} ('
+                         + ', '.join(str(n) for n in cands) + '): el UPF no sabria tornar-hi el trànsit')
+    for n in cands:
+        if a in n and a in (n.network_address, n.broadcast_address, n.network_address + 1):
+            raise ValueError(f'{a} és l\'adreça de xarxa, de difusió o la passarel·la del UPF ({n})')
+    for q in _ses_actives():
+        if q.get('ipv4') == str(a) and not (q['imsi'] == p['imsi'] and q['psi'] == p['psi']):
+            raise ValueError(f'{a} ja la fa servir l\'IMSI {q["imsi"]} ({q["dnn"]})')
+    dup = _mongo(_JS_IN + 'const R = db.subscribers.find({"slice.session.ue.ipv4": D.ip, imsi: {$ne: D.imsi}},'
+                 ' {imsi: 1, _id: 0}).toArray();' + _JS_OUT, {'ip': str(a), 'imsi': p['imsi']})
+    if dup:
+        raise ValueError(f'{a} ja és la IP fixa de l\'abonat {dup[0].get("imsi")}')
+    n = _ses_sub_set(p, sets={'ue.ipv4': str(a)})
+    return {'ipv4': str(a), 'canviat': bool(n),
+            'avis': 'Open5GS no aparta les IP fixes del repartiment automàtic: si un altre mòbil sense IP fixa '
+                    'es connecta abans, la pot rebre. Millor fer servir la part alta de la xarxa.'}
+
+
+def _ses_qos_defecte(p, d):
+    _ses_sub_sessio(p)
+    qi, pl = d.get('qos_index'), d.get('arp_priority')
+    if not isinstance(qi, int) or not 1 <= qi <= 255:
+        raise ValueError('5QI 1-255')
+    if not isinstance(pl, int) or not 1 <= pl <= 15:
+        raise ValueError('prioritat ARP 1-15')
+    sets = {'qos.index': I32(qi), 'qos.arp.priority_level': I32(pl)}
+    if d.get('ambr') is not None:
+        sets['ambr'] = _ambr_doc(d['ambr'], 'AMBR de la sessió')
+    return {'canviat': bool(_ses_sub_set(p, sets=sets))}
+
+
+def _bps(v, camp):
+    if v in (None, '', 0):
+        return None
+    if not isinstance(v, (int, float)) or not 0 < v <= 10000:
+        raise ValueError(f'{camp}: Mbps entre 0 i 10000')
+    return float(v)
+
+
+def _ses_flux(p, d, user):
+    """Crea un flux dedicat per N5. -> id (appSessionId del PCF)"""
+    if not p.get('ipv4'):
+        raise ValueError('La sessió no té IPv4: el PCF la busca per la IP del mòbil')
+    profs = _ses_qos_profiles()
+    qi = d.get('5qi')
+    if qi not in profs:
+        raise ValueError(f'5QI {qi}: el PCF només accepta ' + ', '.join(map(str, sorted(profs)))
+                         + ' (per a d\'altres, afegeix-los a qos_profiles de pcf.yaml)')
+    mbr_dl, mbr_ul = _bps(d.get('mbr_dl'), 'Màxima de baixada'), _bps(d.get('mbr_ul'), 'Màxima de pujada')
+    gbr_dl, gbr_ul = _bps(d.get('gbr_dl'), 'Garantida de baixada'), _bps(d.get('gbr_ul'), 'Garantida de pujada')
+    if not mbr_dl or not mbr_ul:
+        raise ValueError('Cal la velocitat màxima de baixada i de pujada')
+    if (gbr_dl and gbr_dl > mbr_dl) or (gbr_ul and gbr_ul > mbr_ul):
+        raise ValueError('La velocitat garantida no pot passar de la màxima')
+    proto = str(d.get('proto') or 'ip')
+    if proto not in SES_PROTOS:
+        raise ValueError('protocol: udp, tcp, icmp o ip (tots)')
+    remot = str(d.get('remot') or '').strip() or 'any'
+    if remot != 'any':
+        try:
+            remot = str(ipaddress.ip_network(remot, strict=False))
+        except ValueError:
+            raise ValueError('IP remota invàlida (buit = qualsevol)') from None
+        if remot.endswith('/32'):
+            remot = remot[:-3]
+    port = d.get('port')
+    if port in (None, ''):
+        port = None
+    elif not isinstance(port, int) or not 1 <= port <= 65535 or proto not in ('udp', 'tcp'):
+        raise ValueError('port 1-65535, només amb udp o tcp')
+    pr, ue = SES_PROTOS[proto], p['ipv4']
+    rp = f' {port}' if port else ''
+    fdescs = [f'permit out {pr} from {remot}{rp} to {ue}',      # baixada (cap al mòbil)
+              f'permit in {pr} from {ue} to {remot}{rp}']       # pujada
+    # plantilla de regla PCC a l'abonat (el PCF hi busca el mateix 5QI; les velocitats les posa N5)
+    sub, se = _ses_sub_sessio(p)
+    if not any(_num((r.get('qos') or {}).get('index')) == qi for r in se.get('pcc_rule') or []):
+        def br(v):
+            return {'downlink': {'value': I32(int(v)), 'unit': I32(2)}, 'uplink': {'value': I32(int(v)), 'unit': I32(2)}}
+        regla = {'qos': {'index': I32(qi), 'arp': {'priority_level': I32(2), 'pre_emption_capability': I32(2),
+                                                   'pre_emption_vulnerability': I32(2)},
+                         'mbr': br(max(mbr_dl, mbr_ul)), 'gbr': br(max(gbr_dl or mbr_dl, gbr_ul or mbr_ul))},
+                 'flow': [], '_id': _oid()}
+        filt = [{'s.sst': I32(p['sst']), 's.sd': p['sd'] if p.get('sd') else None}, {'d.name': p['dnn']}]
+        _mongo(_JS_IN + 'db.subscribers.updateOne({imsi: D.imsi}, {$push: {"slice.$[s].session.$[d].pcc_rule": D.r}},'
+               ' {arrayFilters: D.f}); const R = {ok: 1};' + _JS_OUT, {'imsi': p['imsi'], 'r': regla, 'f': filt})
+    mc = {'medCompN': 1, 'fStatus': 'ENABLED',
+          'marBwDl': f'{mbr_dl:g} Mbps', 'marBwUl': f'{mbr_ul:g} Mbps',
+          'medSubComps': {'0': {'fNum': 0, 'fDescs': fdescs, 'flowUsage': 'NO_INFO'}}}
+    if gbr_dl:
+        mc['mirBwDl'] = f'{gbr_dl:g} Mbps'
+    if gbr_ul:
+        mc['mirBwUl'] = f'{gbr_ul:g} Mbps'
+    if profs[qi].get('med'):
+        mc['medType'] = profs[qi]['med']
+    else:
+        mc['medType'], mc['qosReference'] = 'DATA', profs[qi]['ref']
+    req = {'ascReqData': {'ueIpv4': ue, 'dnn': p['dnn'], 'suppFeat': '0', 'afAppId': 'panel5g',
+                          'supi': f'imsi-{p["imsi"]}',
+                          'sliceInfo': {'sst': p['sst'], **({'sd': p['sd']} if p.get('sd') else {})},
+                          # el PCF hi avisaria quan es tanqui la sessió; ningú no escolta i només ho registra
+                          'notifUri': 'http://127.0.0.1:9/panel5g',
+                          'medComponents': {'1': mc}}}
+    st, hdr, body = _ses_pcf('POST', '/npcf-policyauthorization/v1/app-sessions', req)
+    if st != 201:
+        raise RuntimeError(f'El PCF no ha creat el flux (HTTP {st}): {_ses_pcf_error(body)}')
+    loc = next((l.split(':', 1)[1].strip() for l in hdr.splitlines() if l.lower().startswith('location:')), '')
+    aid = loc.rstrip('/').rsplit('/', 1)[-1]
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', aid):
+        raise RuntimeError('El PCF no ha tornat l\'identificador del flux')
+    with LOCK:
+        fl = _ses_load()
+        fl[aid] = {'imsi': p['imsi'], 'psi': p['psi'], 'ipv4': ue, 'dnn': p['dnn'], '5qi': qi,
+                   'mbr_dl': mbr_dl, 'mbr_ul': mbr_ul, 'gbr_dl': gbr_dl, 'gbr_ul': gbr_ul,
+                   'proto': proto, 'remot': remot, 'port': port, 'ts': now(), 'usuari': user}
+        _ses_save(fl)
+    return {'id': aid, 'fdescs': fdescs}
+
+
+def _ses_pcf(method, path, body=None):
+    """SBI del PCF: HTTP/2 sense TLS (h2c). urllib no en sap; es fa amb el curl del sistema."""
+    ip = read_env().get('PCF_IP')
+    if not ip:
+        raise RuntimeError('PCF_IP no és al .env')
+    port = int((CFG.get('open5gs_api') or {}).get('sbi_port', 7777))
+    curl = shutil.which('curl')
+    if not curl:
+        raise RuntimeError('Falta curl (apt install curl)')
+    args = [curl, '-sS', '--http2-prior-knowledge', '--noproxy', ip, '-m', '10', '-X', method,
+            '-D', '-', '-o', '-', '-w', '\n%{http_code}']
+    if body is not None:
+        args += ['-H', 'Content-Type: application/json', '--data-binary', '@-']
+    p = subprocess.run(args + [f'http://{ip}:{port}{path}'], input=json.dumps(body or {}).encode(),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    out = p.stdout.decode('utf-8', 'replace')
+    if p.returncode != 0:
+        raise RuntimeError('PCF: ' + (p.stderr.decode('utf-8', 'replace').strip()[-200:] or f'curl {p.returncode}'))
+    out, _, code = out.rpartition('\n')
+    hdr, _, resp = out.partition('\r\n\r\n')
+    return int(code or 0), hdr, resp
+
+
+def _ses_pcf_error(body):
+    try:
+        d = json.loads(body)
+        return str(d.get('detail') or d.get('title') or d)[:300]
+    except ValueError:
+        return body.strip()[:300] or 'sense detall'
+
+
+def _ses_flux_esborra(aid):
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', str(aid or '')):
+        raise ValueError('flux invàlid')
+    st, _, body = _ses_pcf('POST', f'/npcf-policyauthorization/v1/app-sessions/{aid}/delete', {})
+    with LOCK:
+        fl = _ses_load()
+        fl.pop(str(aid), None)
+        _ses_save(fl)
+    if st not in (200, 204, 404):
+        raise RuntimeError(f'El PCF no l\'ha esborrat (HTTP {st}): {_ses_pcf_error(body)}')
+    return {'id': aid, 'ja_no_hi_era': st == 404}
+
+
+def ses_accio(d, user):
+    """accio: tanca | ip | qos | flux | flux_esborra. Torna què s'ha fet i si s'ha tallat la sessió."""
+    if not ses_permes():
+        raise LookupError
+    acc = d.get('accio')
+    if acc == 'flux_esborra':
+        return {'accio': acc, **_ses_flux_esborra(d.get('id'))}
+    p = _ses_busca(d.get('imsi'), d.get('psi'))
+    if acc == 'tanca':
+        causa = SES_CAUSES.get(d.get('causa'))
+        if not causa:
+            raise ValueError('causa: reactiva o desactiva')
+        _ses_release(p['imsi'], p['psi'], causa)
+        return {'accio': acc, 'imsi': p['imsi'], 'psi': p['psi'], 'dnn': p['dnn'], 'causa': causa, 'tallada': True}
+    if acc == 'flux':
+        return {'accio': acc, 'imsi': p['imsi'], 'psi': p['psi'], 'tallada': False, **_ses_flux(p, d, user)}
+    if acc == 'ip':
+        with LOCK:
+            r = _ses_ip(p, d.get('ipv4'))
+    elif acc == 'qos':
+        with LOCK:
+            r = _ses_qos_defecte(p, d)
+    else:
+        raise ValueError('acció invàlida')
+    r.update(accio=acc, imsi=p['imsi'], psi=p['psi'], dnn=p['dnn'], tallada=False)
+    # el canvi ja és a l'abonat; perquè valgui ara cal una sessió nova
+    if d.get('aplica', True):
+        if ses_pegat(forca=True):
+            _ses_release(p['imsi'], p['psi'], SES_CAUSES['reactiva'])
+            r['tallada'] = True
+        else:
+            r['avis_pegat'] = ('Desat a l\'abonat. L\'SMF no té el pegat per tancar la sessió: el canvi valdrà '
+                               'quan el mòbil obri una sessió nova (mode avió i tornar).')
+    return r
+
+
 def ua_list():
     """User-Agents HTTP per IP del UE (els escriu ua_capture.py). Mai URLs ni contingut."""
     cap = CFG.get('ue_capture') or {}
@@ -5456,6 +5841,7 @@ class Handler(BaseHTTPRequestHandler):
                                      'project_actions': CFG['project_actions'],
                                      'ue_capture': bool(CFG.get('ue_capture')),
                                      'estat5g': 'amf' in CFG['containers'],
+                                     'sessions': ses_permes(),
                                      'nom': CFG.get('name'), 'voip': bool(voip_cfg()['permes']),
                                      'radio_ues': bool(_radio_cfg()),
                                      'enllac': ({**ENLLAC_ESTAT, 'connectat': ENLLAC_ESTAT['connexions'] > 0}
@@ -5516,6 +5902,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, {'gnbs': gnb_list()})
                 except LookupError:
                     self.send_json(404, {'error': 'captura no configurada'})
+            elif url.path == '/sessions':
+                try:
+                    self.send_json(200, ses_list())
+                except LookupError:
+                    self.send_json(404, {'error': 'aquest equip no té SMF'})
             elif url.path == '/estat5g':
                 try:
                     self.send_json(200, estat5g())
@@ -5610,6 +6001,15 @@ class Handler(BaseHTTPRequestHandler):
                 except LookupError as e:
                     self.send_json(404, {'error': str(e)})
                 else:
+                    self.send_json(200, {'ok': True, **r})
+                return
+            if path == '/sessions':               # sense LOCK global: cada pas l'agafa quan toca
+                try:
+                    r = ses_accio(data, user)
+                except LookupError:
+                    self.send_json(404, {'error': 'aquest equip no té SMF'})
+                else:
+                    audit(cn, user, f'sessio-{r.get("accio")}', {k: v for k, v in r.items() if k != 'fdescs'})
                     self.send_json(200, {'ok': True, **r})
                 return
             if path == '/terminal':               # sense LOCK: és interactiu

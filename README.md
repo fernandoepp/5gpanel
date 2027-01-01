@@ -2,6 +2,41 @@
 
 Interfaz web (por defecto en PC1, core; puede ir en cualquiera de los dos PCs) para ver el estado de los dos despliegues, editar los `.env` con validación y aplicar los cambios recreando servicios. La interfaz y el código están en catalán, como `core5g.sh`.
 
+## Todas las funciones
+
+Implementación propia: cada función nueva se apunta aquí (y tiene su apartado más abajo).
+
+**Instalación y mantenimiento**
+- Instalador único `core5g.sh` (core, radio, UPF, UERANSIM) con menú, reintentos y desinstalación → [Instalación](#instalación), [Desinstalar y reinstalar](#desinstalar-y-reinstalar).
+- Parches propios de Open5GS aplicados antes de compilar y compilador incremental `compilar-open5gs` → [Parches propios de Open5GS](#parches-propios-de-open5gs).
+- Modo desarrollador de ocudu (`compilar_gnb.sh`, VS Code + clangd) → [Modo desarrollador de ocudu](#modo-desarrollador-de-ocudu).
+- Menú `sudo agent5g`: cambiar la IP del core, añadir radios/UPF, contraseña del panel, renovar certificados, actualizar desde GitHub → [Cambiar la IP del core](#cambiar-la-ip-del-core-sudo-agent5g).
+- Agentes siempre en marcha (systemd) y logs del gNB acotados → [Siempre en marcha](#siempre-en-marcha).
+
+**Monitorización**
+- Estado de equipos y contenedores, terminal web en cada contenedor (solo admin, auditado) → [Terminal web](#terminal-web-de-los-contenedores).
+- gNodeB conectados al AMF (NG Setup, celdas, slices) → [Pestaña gNodeB](#pestaña-gnodeb).
+- Dispositivos: estado en vivo del AMF y del SMF, historial de logs, modelo por TAC o por User-Agent → [Estado en vivo](#estado-en-vivo-del-amf-y-del-smf-core), [Modelo por TAC](#modelo-del-móvil-por-tac), [Modelo por el tráfico](#modelo-del-móvil-por-el-tráfico-opcional-core).
+- Métricas de radio por móvil (CQI, RI, MCS, velocidad, SNR) y gráficos; «No responde» cuando el gNB tiene un móvil que ya no contesta → [Métricas de radio](#métricas-de-radio-por-móvil-gnb-ocudu).
+- Capacidades de cada móvil (UE Capability Information: release, bandas, modulación, MIMO, VoNR), también en reposo → [Capacidades del móvil](#capacidades-del-móvil).
+- Registros de contenedores y ficheros permitidos; copias y auditoría de cada acción.
+
+**Gestión**
+- Parámetros del core y de la radio con validación; frecuencia central → ARFCN/banda/SCS, selector de espectro, TAC, nombre de red, TDD, varios PLMN → [Frecuencia central](#frecuencia-central--arfcn-banda-y-scs-radio), [TAC](#tac-del-core-amfyaml), [Nombre de la red](#nombre-de-la-red-amfyaml), [TDD](#patrón-tdd-radio-ocudu), [Varios PLMN](#varios-plmn-opción-avanzada-con-interruptor).
+- **Sesiones de datos en caliente**: cerrar, reconectar, cambiar IP fija o QoS, flujos dedicados con QoS propia sin cortar → [Sesiones de datos](#sesiones-de-datos-en-caliente).
+- UPF separado en otro PC, automático o a mano → [UPF separado](#upf-separado-pestaña-upf).
+- Abonados (sustituye la WebUI), importación CSV, VoIP/IMS activable, arranque automático de la parte IMS con el core, botones por contenedor IMS y motivo cuando uno se cae → [Subscriptores y VoIP](#subscriptores-sustituye-la-webui-y-voip), [Servicio VoIP](#servicio-voip-activable).
+- Telefonía: SMS, llamadas con voz sintetizada o audio, troncal SIP, QR de la APK → [Telefonía](#telefonía-sms-llamadas-números-reales-y-apk-pestaña-telefonía).
+- Varias radios que llaman al core, cambio de red → [Enlace radio → core](#enlace-radio--core-varias-radios), [Cambio de red](#cambio-de-red).
+
+**Edge computing y pruebas**
+- Streaming de vídeo (MediaMTX junto al UPF, visor WebRTC) → [Streaming](#streaming-de-vídeo-pestaña-streaming-en-pruebas).
+- UERANSIM desde el panel (gNB y móviles simulados) → [UERANSIM en el panel](#ueransim-en-el-panel-pestaña-proves).
+- Portadora Pluto: mensajes gNB ↔ ADALM-Pluto en tiempo real → [Portadora Pluto](#portadora-pluto-pestaña-proves).
+- App Android SOM5G (vídeo en directo, información y herramientas de red) → [`som5g/README.md`](som5g/README.md).
+
+**Interfaz**: tema claro/oscuro, idioma ES · EN · CAT, roles admin/lector → [Interfaz](#interfaz-v15), [Idioma](#idioma-del-panel-es--en--cat).
+
 ## Arquitectura
 
 ```
@@ -457,3 +492,59 @@ sirve para modificar el código de ocudu sin recompilarlo todo cada vez. Instala
   clangd indexa todo ocudu (un buen rato; con `-j=2` y prioridad baja para no molestar al gNB).
 La instalación hace una primera compilación completa del `gnb` (~15-40 min más).
 
+## Sesiones de datos en caliente
+Pestaña **Gestió > Sessions** (solo admin). Lista las sesiones PDU abiertas en el SMF (`/pdu-info`) y, en cada una:
+
+| Acción | Corta la sesión | Cómo lo hace |
+|---|---|---|
+| **Reconectar** | sí, 1-2 s | el SMF envía *PDU Session Release Command* con la causa 39 («reactivation requested») y el móvil abre otra al momento |
+| **Desactivar** | sí | causa 36 (desactivación normal). Muchos móviles la vuelven a abrir solos: para que no vuelva, quitar el DNN o bloquear el abonado |
+| **IP fija** | sí (reconecta) | guarda `ue.ipv4` en el abonado y reconecta. El agente comprueba que la IP esté en la red de ese DNN (`UE_IPV4_*` del `.env`), que no sea la de red/difusión/pasarela y que no la use otro móvil o abonado. Vacío = vuelve a IP automática |
+| **QoS por defecto** | sí (reconecta) | 5QI, prioridad ARP y AMBR de la sesión en el abonado, y reconecta |
+| **Flujo dedicado** | **no** | se pide al PCF por la interfaz N5 (`Npcf_PolicyAuthorization`, como el P-CSCF en VoNR): el SMF envía *PDU Session Modification* con un flujo nuevo (5QI, velocidad garantizada y máxima) para el tráfico indicado (protocolo, IP y puerto remotos). Se borra con **Borrar** o al cerrarse la sesión |
+| **Slice** | — | no puede cambiar dentro de una sesión (3GPP). Se cambia en Abonados y se vuelve a registrar el móvil (modo avión) |
+
+- La IP y el slice **nunca** cambian dentro de una sesión: por eso se guarda el valor y se reconecta.
+- Open5GS no aparta las IP fijas del reparto automático: usa la parte alta de la red de los móviles.
+- Flujos dedicados: el PCF solo acepta el 5QI 1 (voz) y 2 (vídeo) por tipo de medio, y los que haya en `qos_profiles` de `pcf/pcf.yaml`. Necesita una regla PCC con ese 5QI en el abonado: el agente la añade si falta (plantilla; en 5G Open5GS no la instala sola). El agente llama al PCF por HTTP/2 sin TLS con el `curl` del sistema (`PCF_IP:7777`). Los flujos creados se guardan en `/var/lib/agent5g/sessions_qos.json` y se olvidan cuando la sesión ya no existe.
+- **Cerrar, reconectar, IP y QoS por defecto** necesitan el parche `/pdu-release` del SMF ([Parches propios de Open5GS](#parches-propios-de-open5gs)). Sin él, el panel lo avisa: la IP y la QoS se guardan en el abonado y valen en la próxima sesión (modo avión), y los flujos dedicados funcionan igual.
+- Solo actúa en sesiones que funcionan con normalidad: una sesión colgada en el SMF (esperando al AMF, por ejemplo) responde «la sesión no está operativa».
+- Agente: `GET /sessions`, `POST /sessions` (`accio`: `tanca`, `ip`, `qos`, `flux`, `flux_esborra`), todo en la auditoría.
+
+## Parches propios de Open5GS
+Las modificaciones del código de Open5GS viven en `open5gs/pegats/*.patch` (formato `git format-patch`, sobre el commit que fija docker_open5gs). **Solo** para el core con panel5g: las versiones de prueba de `core5g.sh` y los scripts de las prácticas no llevan ningún parche.
+
+| Parche | Qué cambia | Ficheros |
+|---|---|---|
+| `0001-smf-pdu-release` | `GET /pdu-release?supi=imsi-…&psi=N&cause=39\|36` en el servidor de métricas del SMF (puerto 9091): cierra una sesión por iniciativa de la red por el mismo camino que usa el SMF cuando se reinicia un UPF. Sin argumentos responde JSON (así el panel sabe si el SMF lo tiene). | `src/smf/pdu-release.c/.h` (nuevos), `src/smf/init.c`, `src/smf/meson.build`, `src/smf/context.h` (campo `panel5g_release_cause`), `src/smf/gsm-sm.c` (causa del *Release Command*), `lib/metrics/context.h`, `lib/metrics/prometheus/context.c`, `lib/metrics/void/context.c` (`ogs_metrics_query_arg()`: leer `?clave=` desde un endpoint) |
+
+Comprobado: compila sin avisos sobre f87da618 (el de los cores instalados antes de 2027) y sobre eb171095 (docker_open5gs actual, con `git apply --3way`), y el endpoint responde en un SMF real. Falta probar el cierre con un móvil de verdad.
+
+**Instalación nueva** (`core5g.sh`, genérica + panel5g): antes de construir `docker_open5gs`, copia los parches a `base/pegats_panel5g/` y cambia `base/Dockerfile` para aplicarlos justo después del `git checkout` de Open5GS, antes de compilar (si uno no se aplica, la construcción se para con el motivo). La imagen lleva la etiqueta `panel5g.pegats`.
+
+**Core ya instalado**: `sudo compilar-open5gs` (lo instala `install_core.sh`; también `sudo bash open5gs/compilar_open5gs.sh` desde el repositorio), como `compilar_gnb.sh` de ocudu:
+- descarga Open5GS en `<docker_open5gs>/../open5gs-panel5g`, en el **mismo commit** que `base/Dockerfile`, y le aplica los parches. Ahí puedes editar tus propios cambios: también se compilan;
+- contenedor `open5gs_dev` (imagen `docker_open5gs:dev`, la etapa *builder* de `base/Dockerfile`, que ya trae Open5GS compilado): le copia **solo los ficheros que difieren del commit** y `ninja` recompila solo esos y lo que dependa de ellos. La primera vez, si la caché de Docker no tiene la etapa *builder*, tarda 15-30 min;
+- la imagen `docker_open5gs` pasa a ser `docker_open5gs:original` + `bin/` y `lib/` nuevos: el compose, el panel y el agente no cambian. Los contenedores siguen con la imagen vieja hasta recrearlos.
+
+```
+sudo compilar-open5gs --estado          # qué parches hay y cuáles están aplicados
+sudo compilar-open5gs --arranca smf     # compila y recrea el SMF (las sesiones de datos se vuelven a abrir)
+sudo compilar-open5gs --original --arranca smf   # vuelve a la imagen sin parches
+```
+Cada modificación queda apuntada también en el registro de modificaciones del proyecto (fichero, líneas y motivo).
+
+## Terminal web de los contenedores
+Desde Estat (y en UERANSIM) se abre una terminal (xterm.js) dentro de cada contenedor: `docker exec` con pty en el agente. Solo admin y auditado. `"terminal": false` en `agent5g.json` la desactiva. Equivale a root en los contenedores (el `upf` es privilegiado: casi root del host).
+
+## UERANSIM en el panel (pestaña Proves)
+gNB y móviles simulados (`ueransim_gnb`, `ueransim_ue`, imagen docker_ueransim de Supreeth) en la red del core, con IPs editables (127.0.0.1 = modo host; choca con el 2152 si hay una gNB real en el mismo PC). Da de alta sola los abonados de prueba. Configuración en `/var/lib/agent5g/ueransim/config.json`.
+
+## Portadora Pluto (pestaña Proves)
+Con la gNB en «modo portadora» (imagen `ocudu/gnb:portadora`, override `portadora/docker-compose.portadora.yml`), el panel muestra en tiempo real lo que la gNB descodifica del ADALM-Pluto y permite cambiar el mensaje de bajada. Agente de la radio: `GET/POST /portadora`.
+
+## Capacidades del móvil
+La fitxa de cada dispositivo muestra lo que el móvil declara a la gNB (UE Capability Information): release, bandas, modulación máxima, capas MIMO, VoNR. El agente de la radio lo lee del log del gNB (`rrc_level: debug`, lo pone `install_radio.sh`); si el móvil ya estaba registrado, el log solo trae el hexadecimal y se reconoce por la huella. El core guarda la última de cada IMSI (`/ue_caps_imsi`) para mostrarla también en reposo. Ventana de detalle por banda con el JSON completo y lista de todas las conexiones.
+
+## VoIP siempre con el core
+Con la VoIP activada, el agente del core guarda la preferencia (`/var/lib/agent5g/voip.json`) y cada 30 s arranca los contenedores IMS que falten si el AMF está en marcha (también si el core se ha arrancado a mano o tras reiniciar). Botones Parar/Arrancar por contenedor (los parados a mano no se vuelven a arrancar solos). Si un contenedor se cae en bucle, espera 1, 2, 4… hasta 30 min entre reintentos y el panel dice el motivo (por ejemplo, una base de datos de una versión anterior de Kamailio).

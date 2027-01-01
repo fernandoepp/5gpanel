@@ -1,0 +1,283 @@
+From da6683d577b94c9b578cbf3f2668bb742bb8e2df Mon Sep 17 00:00:00 2001
+From: panel5g <panel5g@localhost>
+Date: Fri, 1 Jan 2027 18:23:37 +0000
+Subject: [PATCH] =?UTF-8?q?smf:=20GET=20/pdu-release=20per=20tancar=20una?=
+ =?UTF-8?q?=20sessi=C3=B3=20PDU=20des=20del=20panell=20(panel5g)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ lib/metrics/context.h            |  4 ++
+ lib/metrics/prometheus/context.c | 16 +++++-
+ lib/metrics/void/context.c       |  7 +++
+ src/smf/context.h                |  4 ++
+ src/smf/gsm-sm.c                 |  4 +-
+ src/smf/init.c                   |  3 ++
+ src/smf/meson.build              |  2 +
+ src/smf/pdu-release.c            | 86 ++++++++++++++++++++++++++++++++
+ src/smf/pdu-release.h            | 22 ++++++++
+ 9 files changed, 146 insertions(+), 2 deletions(-)
+ create mode 100644 src/smf/pdu-release.c
+ create mode 100644 src/smf/pdu-release.h
+
+diff --git a/lib/metrics/context.h b/lib/metrics/context.h
+index b8060aeec..881a3fb1e 100644
+--- a/lib/metrics/context.h
++++ b/lib/metrics/context.h
+@@ -130,6 +130,10 @@ typedef struct ogs_metrics_custom_ep_s {
+ void ogs_metrics_register_custom_ep(ogs_metrics_custom_ep_hdlr_t handler,
+         const char *endpoint);
+ 
++/* panel5g: argument ?key= de la petició que s'està servint (NULL si no n'hi ha).
++ * Només vàlid dins d'un ogs_metrics_custom_ep_hdlr_t. */
++const char *ogs_metrics_query_arg(const char *key);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/lib/metrics/prometheus/context.c b/lib/metrics/prometheus/context.c
+index 5abf367d3..0f1ba6eb0 100644
+--- a/lib/metrics/prometheus/context.c
++++ b/lib/metrics/prometheus/context.c
+@@ -192,6 +192,16 @@ typedef enum MHD_Result _MHD_Result;
+ typedef int _MHD_Result;
+ #endif
+ 
++/* panel5g: connexió que s'està servint, perquè un custom_ep pugui llegir ?key= */
++static struct MHD_Connection *current_connection = NULL;
++
++const char *ogs_metrics_query_arg(const char *key)
++{
++    if (!current_connection || !key) return NULL;
++    return MHD_lookup_connection_value(
++            current_connection, MHD_GET_ARGUMENT_KIND, key);
++}
++
+ /* Small helper to serve JSON from a registered dumper */
+ static _MHD_Result serve_json_from_dumper(struct MHD_Connection *connection,
+                                           ogs_metrics_custom_ep_hdlr_t handler,
+@@ -305,9 +315,13 @@ mhd_server_access_handler(void *cls, struct MHD_Connection *connection,
+     ogs_metrics_custom_ep_t *node = NULL;
+     ogs_list_for_each(&ogs_metrics_self()->custom_eps, node) {
+         if (!strcmp(node->endpoint, url)) {
+-            return serve_json_from_dumper(connection,
++            _MHD_Result r;
++            current_connection = connection;      /* panel5g */
++            r = serve_json_from_dumper(connection,
+                     node->handler,
+                     page, page_size);
++            current_connection = NULL;            /* panel5g */
++            return r;
+         }
+     }
+ 
+diff --git a/lib/metrics/void/context.c b/lib/metrics/void/context.c
+index 38e8d1d7e..1b0bb05ba 100644
+--- a/lib/metrics/void/context.c
++++ b/lib/metrics/void/context.c
+@@ -102,3 +102,10 @@ void ogs_metrics_inst_reset(ogs_metrics_inst_t *inst)
+ void ogs_metrics_inst_add(ogs_metrics_inst_t *inst, int val)
+ {
+ }
++
++/* panel5g */
++const char *ogs_metrics_query_arg(const char *key)
++{
++    (void)key;
++    return NULL;
++}
+diff --git a/src/smf/context.h b/src/smf/context.h
+index 54736a6b0..371484898 100644
+--- a/src/smf/context.h
++++ b/src/smf/context.h
+@@ -286,6 +286,10 @@ typedef struct smf_sess_s {
+     ogs_pool_id_t   *smf_n4_seid_node;  /* A node of SMF-N4-SEID */
+ 
+     ogs_fsm_t       sm;             /* A state machine */
++
++    /* panel5g: causa 5GSM del tancament demanat per /pdu-release (0 = 39) */
++    uint8_t         panel5g_release_cause;
++
+     struct {
+         bool gx_ccr_init_in_flight; /* Waiting for Gx CCA */
+         uint32_t gx_cca_init_err; /* Gx CCA RXed error code */
+diff --git a/src/smf/gsm-sm.c b/src/smf/gsm-sm.c
+index aa2f26616..0267db112 100644
+--- a/src/smf/gsm-sm.c
++++ b/src/smf/gsm-sm.c
+@@ -2194,7 +2194,9 @@ void smf_gsm_state_operational(ogs_fsm_t *s, smf_event_t *e)
+                 param.state = SMF_UE_OR_NETWORK_REQUESTED_PDU_SESSION_RELEASE;
+                 sess->pti = OGS_NAS_PROCEDURE_TRANSACTION_IDENTITY_UNASSIGNED;
+                 param.n1smbuf = gsm_build_pdu_session_release_command(
+-                    sess, OGS_5GSM_CAUSE_REACTIVATION_REQUESTED);
++                    sess, sess->panel5g_release_cause ?
++                        sess->panel5g_release_cause :  /* panel5g */
++                        OGS_5GSM_CAUSE_REACTIVATION_REQUESTED);
+                 ogs_assert(param.n1smbuf);
+ 
+                 param.n2smbuf =
+diff --git a/src/smf/init.c b/src/smf/init.c
+index 61d3951ea..4a5a2cc1f 100644
+--- a/src/smf/init.c
++++ b/src/smf/init.c
+@@ -26,6 +26,7 @@
+ #include "ogs-metrics.h"
+ #include "metrics/prometheus/json_pager.h"
+ #include "pdu-info.h"
++#include "pdu-release.h"
+ 
+ static ogs_thread_t *thread;
+ static void smf_main(void *data);
+@@ -95,6 +96,8 @@ int smf_initialize(void)
+ 
+     /* dumper /pdu-info */
+     ogs_metrics_register_custom_ep(smf_dump_pdu_info, "/pdu-info");
++    /* panel5g: tancar una sessió des del panell */
++    ogs_metrics_register_custom_ep(smf_pdu_release, "/pdu-release");
+ 
+     initialized = 1;
+ 
+diff --git a/src/smf/meson.build b/src/smf/meson.build
+index b501710e4..6bc65c42f 100644
+--- a/src/smf/meson.build
++++ b/src/smf/meson.build
+@@ -71,6 +71,7 @@ libsmf_sources = files('''
+     local-path.h
+     metrics.h
+     pdu-info.h
++    pdu-release.h
+ 
+     init.c
+     event.c
+@@ -114,6 +115,7 @@ libsmf_sources = files('''
+     local-path.c
+     metrics.c
+     pdu-info.c
++    pdu-release.c
+     ../../lib/metrics/prometheus/json_pager.c
+ '''.split())
+ 
+diff --git a/src/smf/pdu-release.c b/src/smf/pdu-release.c
+new file mode 100644
+index 000000000..962c21607
+--- /dev/null
++++ b/src/smf/pdu-release.c
+@@ -0,0 +1,86 @@
++/*
++ * panel5g: GET /pdu-release?supi=imsi-...&psi=N&cause=39|36
++ *
++ * Tanca una sessió PDU per iniciativa de la xarxa, pel mateix camí que fa servir
++ * l'SMF quan es reinicia un UPF (smf_trigger_session_release amb
++ * OGS_PFCP_DELETE_TRIGGER_SMF_INITIATED): PDU Session Release Command al mòbil,
++ * alliberament al gNB, esborrat de la sessió al UPF i al PCF.
++ *   cause=39 (defecte) "reactivation requested": el mòbil obre una sessió nova
++ *   cause=36 "regular deactivation"
++ *
++ * Corre dins del bucle de l'SMF (el servidor de mètriques és al mateix pollset):
++ * no cal cap bloqueig. Sense arguments respon {"ok":false,...}: així el panell
++ * sap que l'SMF té aquest pegat.
++ *
++ * This file is part of a patch to Open5GS (GNU AGPL v3 or later).
++ */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "context.h"
++#include "smf-sm.h"
++#include "local-path.h"
++#include "ogs-metrics.h"
++#include "pdu-release.h"
++
++static size_t answer(char *buf, size_t buflen, bool ok, const char *msg)
++{
++    int n = snprintf(buf, buflen, "{\"ok\":%s,\"%s\":\"%s\"}\n",
++            ok ? "true" : "false", ok ? "state" : "error", msg);
++    if (n < 0) return 0;
++    return (size_t)n < buflen ? (size_t)n : buflen - 1;
++}
++
++size_t smf_pdu_release(char *buf, size_t buflen,
++        size_t page, size_t page_size)
++{
++    const char *supi = ogs_metrics_query_arg("supi");
++    const char *psi_s = ogs_metrics_query_arg("psi");
++    const char *cause_s = ogs_metrics_query_arg("cause");
++    smf_ue_t *smf_ue = NULL;
++    smf_sess_t *sess = NULL;
++    char supi_buf[OGS_MAX_IMSI_BCD_LEN + 8];
++    char *end = NULL;
++    long psi = 0, cause = OGS_5GSM_CAUSE_REACTIVATION_REQUESTED;
++
++    (void)page; (void)page_size;
++
++    if (!supi || strncmp(supi, "imsi-", 5) != 0 ||
++            strlen(supi) >= sizeof(supi_buf))
++        return answer(buf, buflen, false, "falta supi=imsi-...");
++    if (!psi_s)
++        return answer(buf, buflen, false, "falta psi");
++    psi = strtol(psi_s, &end, 10);
++    if (*end || psi < 1 || psi > 15)
++        return answer(buf, buflen, false, "psi 1-15");
++    if (cause_s) {
++        cause = strtol(cause_s, &end, 10);
++        if (*end || (cause != OGS_5GSM_CAUSE_REACTIVATION_REQUESTED &&
++                    cause != OGS_5GSM_CAUSE_REGULAR_DEACTIVATION))
++            return answer(buf, buflen, false, "cause 39 o 36");
++    }
++
++    ogs_cpystrn(supi_buf, supi, sizeof(supi_buf));
++    smf_ue = smf_ue_find_by_supi(supi_buf);
++    if (!smf_ue)
++        return answer(buf, buflen, false, "SUPI desconegut");
++    sess = smf_sess_find_by_psi(smf_ue, (uint8_t)psi);
++    if (!sess)
++        return answer(buf, buflen, false, "aquest SUPI no te aquesta sessio");
++    if (sess->epc)
++        return answer(buf, buflen, false, "sessio 4G (EPC): no suportat");
++    /* l'esdeveniment de tancament només s'atén en aquest estat */
++    if (!OGS_FSM_CHECK(&sess->sm, smf_gsm_state_operational))
++        return answer(buf, buflen, false,
++                "la sessio no esta operativa (ja s'esta tancant o esta encallada)");
++
++    ogs_info("[%s:%d] panel5g: PDU Session Release demanat [cause:%ld]",
++            smf_ue->supi, sess->psi, cause);
++    sess->panel5g_release_cause = (uint8_t)cause;
++    smf_trigger_session_release(sess, NULL,
++            OGS_PFCP_DELETE_TRIGGER_SMF_INITIATED);
++
++    return answer(buf, buflen, true, "release-requested");
++}
+diff --git a/src/smf/pdu-release.h b/src/smf/pdu-release.h
+new file mode 100644
+index 000000000..5c6923c50
+--- /dev/null
++++ b/src/smf/pdu-release.h
+@@ -0,0 +1,22 @@
++/*
++ * panel5g: GET /pdu-release?supi=imsi-...&psi=N&cause=39|36
++ * Tanca una sessió PDU per iniciativa de la xarxa (el mateix camí que fa servir
++ * l'SMF quan es reinicia un UPF). This file is part of a patch to Open5GS (AGPLv3).
++ */
++#ifndef SMF_PDU_RELEASE_H
++#define SMF_PDU_RELEASE_H
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++size_t smf_pdu_release(char *buf, size_t buflen,
++        size_t page, size_t page_size);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* SMF_PDU_RELEASE_H */
+-- 
+2.43.0
+

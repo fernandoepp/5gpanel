@@ -719,6 +719,28 @@ async def post_subs(t: str, request: Request, s=Depends(admin)):
     return await agent(t, 'POST', '/subs', s['user'], timeout=30.0, json=payload)
 
 
+# ---------------------------------------------------------------- sessions PDU en calent (SMF + PCF)
+SES_CAMPS = {'tanca': ('imsi', 'psi', 'causa'), 'ip': ('imsi', 'psi', 'ipv4', 'aplica'),
+             'qos': ('imsi', 'psi', 'qos_index', 'arp_priority', 'ambr', 'aplica'),
+             'flux': ('imsi', 'psi', '5qi', 'mbr_dl', 'mbr_ul', 'gbr_dl', 'gbr_ul', 'proto', 'remot', 'port'),
+             'flux_esborra': ('id',)}
+
+
+@app.get('/api/sessions/{t}')
+async def get_sessions(t: str, s=Depends(admin_read)):
+    return await agent(t, 'GET', '/sessions', s['user'], timeout=30.0)
+
+
+@app.post('/api/sessions/{t}')
+async def post_sessions(t: str, request: Request, s=Depends(admin)):
+    body = await request.json()
+    acc = body.get('accio')
+    if acc not in SES_CAMPS:
+        raise HTTPException(400, 'acció invàlida')
+    payload = {'accio': acc, **{k: body[k] for k in SES_CAMPS[acc] if k in body}}
+    return await agent(t, 'POST', '/sessions', s['user'], timeout=60.0, json=payload)
+
+
 @app.get('/api/voip/{t}')
 async def get_voip(t: str, s=Depends(admin_read)):
     return await agent(t, 'GET', '/voip', s['user'], timeout=30.0)

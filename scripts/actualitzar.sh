@@ -45,6 +45,10 @@ mv -f /opt/agent5g/.agent5g_menu.nou /opt/agent5g/agent5g_menu.sh
 ln -sf /opt/agent5g/agent5g_menu.sh /usr/local/sbin/agent5g
 git -C "$SRC" log -1 --format='%h · %cd (instalación)' --date=format:'%Y-%m-%d %H:%M' > /opt/agent5g/VERSIO 2>/dev/null || true
 install -m 755 -o root -g root "$SRC/agent/ua_capture.py" /opt/agent5g/ua_capture.py
+if [[ -d "$SRC/open5gs" ]]; then   # parches de Open5GS + compilar-open5gs (solo se copia; no compila)
+  rm -rf /opt/agent5g/open5gs; cp -a "$SRC/open5gs" /opt/agent5g/open5gs; chmod 755 /opt/agent5g/open5gs/compilar_open5gs.sh
+  ln -sf /opt/agent5g/open5gs/compilar_open5gs.sh /usr/local/sbin/compilar-open5gs
+fi
 install -m 644 -o root -g root "$SRC/agent/ua-capture.service" /etc/systemd/system/ua-capture.service
 if (( AMB_PANELL )); then
 OWN=$(stat -c %u:%g "$PANEL_DIR/app/main.py")
