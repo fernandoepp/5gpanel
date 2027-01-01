@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v29';
+const VERSIO = 'v30';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -212,6 +212,47 @@ function botoTerminal(t, c, ag) {
     onclick: () => obreTerminal(t, c.name) }, el('span', { class: 'ic-term', 'aria-hidden': 'true' }, '>_'), ' Terminal');
 }
 
+function incidentsRegistre(events) {
+  const hints = {
+    11: 'PLMN · Comprova la xarxa seleccionada i el PLMN de la SIM.',
+    12: 'TA · Comprova el TAC del gNB i les àrees admeses per l’AMF.',
+    13: 'Roaming · Revisa els permisos de la SIM en aquesta àrea.',
+    20: 'MAC · Compara K i OP/OPc de la SIM i de l’abonat.',
+    21: 'SQN · Comprova si la resincronització ha acabat amb un registre.',
+    22: 'Congestió · Revisa la càrrega de l’AMF.',
+    62: 'NSSAI · Compara SST i SD del gNB, l’AMF i l’abonat.',
+  };
+  return el('section', { class: 'incidents5g' }, el('h3', {}, 'Últimes incidències de registre · AMF'),
+    events.map(e => el('div', {}, el('strong', { class: e.resolved ? 'ok' : 'warn' },
+      [local(e.ts), e.ue, e.kind === 'auth' ? '5G-AKA' : 'Registration Reject',
+        e.cause == null ? '' : '5GMM #' + e.cause].filter(Boolean).join(' · ')),
+      el('p', {}, e.resolved ? 'Registre posterior completat.' :
+        hints[e.cause] || 'Consulta els registres de l’AMF i de l’AUSF a aquesta hora.'))));
+}
+
+function mapa5g(d) {
+  const remote = d.mode === 'remot';
+  const peer = remote && d.upf_id && (d.upfs || []).find(u => u.id === d.upf_id && u.connectat);
+  const metrics = remote ? (peer?.estat?.corrent && peer.estat.metriques) : d.metriques;
+  const total = metrics?.ok ? metrics.total : null;
+  const rx = total?.fivegs_ep_n3_gtp_indatapktn3upf;
+  const tx = total?.fivegs_ep_n3_gtp_outdatapktn3upf;
+  const pf = d.pfcp;
+  const link = (a, id, b, value, ts, alert) => el('div', { class: 'ruta5g' },
+    el('b', {}, a), el('div', { class: 'via5g' }, el('strong', {}, id)), el('b', {}, b),
+    el('div', { class: 'dada5g' }, el('span', { class: alert ? 'warn' : '' }, value || 'Sense dades'),
+      ts ? el('time', {}, local(ts)) : null));
+  return el('section', { class: 'card mapa5g' }, el('h2', {}, 'Interfícies 5G'),
+    el('p', { class: 'nota' }, 'Últim esdeveniment per interfície i paquets acumulats de l’UPF. No és una prova de connectivitat.'),
+    el('div', { class: 'rutes5g' },
+      link('gNB', 'N2 · NGAP', 'AMF', d.n2 && d.n2.value + ' gNB', d.n2?.ts, d.n2?.value === '0'),
+      link('gNB', 'N3 · GTP-U', 'UPF', [rx, tx].some(Number.isFinite) ?
+        'UL ↑ ' + (rx ?? '—') + '  ·  DL ↓ ' + (tx ?? '—') : null, metrics?.hora),
+      link('SMF', 'N4 · PFCP', 'UPF', pf && (pf.associat ? 'PFCP associated ' : 'PFCP de-associated ') + pf.ip,
+        pf?.quan, pf?.associat === false),
+      link('SEPP', 'N32 · Roaming', 'SEPP', d.n32?.value, d.n32?.ts, d.n32 && d.n32.value !== 'SEPP established')));
+}
+
 async function carregaEstat() {
   let d;
   if (estatTick++ % 6 === 0 || !$('#estat-equips').children.length) pintaEquips(false);
@@ -229,6 +270,7 @@ async function carregaEstat() {
       sec.append(el('p', { class: 'error' }, `Agent no accessible: ${t.error}`));
       g.append(sec); continue;
     }
+    if (t.incidents?.length) sec.append(incidentsRegistre(t.incidents));
     if (t.metriques.length) {
       sec.append(el('div', { class: 'xifres' }, t.metriques.map((x) => el('div', { class: `xifra ${x.obsolet ? 'obsolet' : ''}`,
         title: x.quan ? `Darrera dada: ${local(x.quan)}` : null },
@@ -1663,8 +1705,8 @@ function pintaVoipDep(t) {
     const pv = r.pista;
     return el('div', { class: 'voip-caiguda' }, el('h3', {}, NOMS_IMS[c] || c),
       el('p', { class: 'error' }, `Es cau en arrencar (${r.n} intents). Proper intent automàtic: ${proper}.`),
-      pv ? el('p', {}, `La base de dades de ${NOMS_IMS[c] || c} és d'una versió anterior de Kamailio: la taula ${pv.taula} és la versió ${pv.te} i la imatge actual espera la ${pv.espera}.`) : null,
-      pv ? el('p', {}, 'Passa quan es reconstrueix la imatge de Kamailio amb una base creada abans: el contenidor només crea les taules si la base no existeix. Cal actualitzar aquesta taula o tornar a crear la base (fes-ne una còpia abans).') : null,
+      pv ? el('p', {}, `La taula ${pv.taula} de ${NOMS_IMS[c] || c} té la versió ${pv.te} i Kamailio espera la ${pv.espera}.`) : null,
+      pv ? el('p', {}, 'Comprova la versió de la imatge i fes una còpia de la base de dades abans de migrar la taula.') : null,
       r.motiu ? el('pre', { class: 'consola curta' }, r.motiu) : null);
   };
   const conts = el('ul', { class: 'llista-estats voip-conts' }, Object.entries(d.contenidors || {}).map(([c, st]) =>
@@ -1899,7 +1941,7 @@ async function carregaUpf() {
   }
   if (!d.rep_upfs) card.append(el('p', { class: 'warn' }, 'L\'agent del core no rep equips (enllaç desactivat): actualitza l\'agent.'));
   if (!remot && d.metriques) card.append(el('h3', {}, 'UPF del core'), taulaMetriquesUpf(d.metriques));
-  box.replaceChildren(card);
+  box.replaceChildren(mapa5g(d), card);
 
   const lc = el('div', { class: 'card' }, el('h2', {}, 'PCs amb UPF connectats al core'));
   if (!upfs.length) lc.append(el('p', { class: 'nota' }, 'Cap. Per afegir-ne un: al core, sudo emparella-upf <nom>, i al PC del UPF, l\'ordre que surt (install_upf.sh amb el codi). La resta es fa sol.'));

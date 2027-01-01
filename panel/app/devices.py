@@ -515,3 +515,34 @@ def diagnostics(d):
                    f'Model desconegut: el TAC {dsp["tac"]} no és a la base de dades de TAC; afegeix-lo a config/tac.csv (tac,marca,model). '
                    ''})
     return av
+
+
+def registration_events(log):
+    """Darreres incidències de l'AMF, inclosos intents sense UE actiu.
+    No atribuïm línies sense identitat al darrer mòbil vist.
+    """
+    events = []
+    for ts, _, _, msg in _clean(log):
+        tag = TAG.match(msg)
+        ident, body = tag.groups() if tag else (None, msg)
+        reject = RX['reg_reject'].search(body)
+        if reject:
+            kind, cause = 'registration', int(reject[1])
+        elif body.startswith(('Authentication failure', 'Authentication reject')):
+            number = re.search(r'\[(\d{1,3})\]', body)
+            kind = 'auth'
+            cause = (20 if 'MAC' in body else 21 if 'Synch' in body
+                     else int(number[1]) if number else None)
+        elif body.startswith('Registration complete') and ident:
+            for event in events:
+                if event['_id'] == ident and not event['resolved']:
+                    event['resolved'] = True
+            continue
+        else:
+            continue
+        suffix = '…' + ident[-4:] if ident and SUPI.fullmatch(ident) else 'SUCI' if ident else '—'
+        events.append(dict(_id=ident, ue=suffix, ts=ts, kind=kind, cause=cause, resolved=False))
+        events = events[-5:]
+    for event in events:
+        del event['_id']
+    return events[::-1]

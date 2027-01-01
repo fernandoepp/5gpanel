@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import DUMMY, RateLimiter, verify_password
-from .devices import build as build_devices
+from .devices import build as build_devices, registration_events
 from .gnbs import build as build_gnbs
 from .tacdb import TacDB
 from .radio import calcula as radio_calc
@@ -477,11 +477,13 @@ async def target_status(t, user):
         except HTTPException:
             logs[name] = ''
     mets = extract_metrics(patterns, logs)
+
     running = {c['name'] for c in cont if c.get('status') == 'running'}
     for m, p in zip(mets, patterns):
         # Un log d'un contenidor aturat no diu l'estat actual
         m['obsolet'] = p['contenidor'] not in running
     return {'desti': t, 'rol': rol(t), 'ok': True, 'agent': health, 'contenidors': cont,
+            'incidents': registration_events(logs.get('amf', '')) if 'amf' in running else [],
             'metriques': mets, 'pendents': PENDING[t]}
 
 

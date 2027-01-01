@@ -3663,6 +3663,66 @@
 "Els fluxos dedicats es demanen al PCF per la interfície N5, com fa l'IMS amb les trucades: el mòbil rep una modificació de la sessió amb un flux nou (5QI, velocitat garantida i màxima) per al trànsit indicat, i la resta segueix pel flux per defecte. El PCF només accepta el 5QI 1 i 2, i els que tingui a qos_profiles de pcf.yaml. Es perden quan la sessió es tanca.": [
 "Los flujos dedicados se piden al PCF por la interfaz N5, como hace el IMS con las llamadas: el móvil recibe una modificación de la sesión con un flujo nuevo (5QI, velocidad garantizada y máxima) para el tráfico indicado, y el resto sigue por el flujo por defecto. El PCF solo acepta el 5QI 1 y 2, y los que tenga en qos_profiles de pcf.yaml. Se pierden cuando la sesión se cierra.",
 "Dedicated flows are requested from the PCF over the N5 interface, as IMS does for calls: the phone gets a session modification with a new flow (5QI, guaranteed and maximum rate) for the given traffic, and the rest stays on the default flow. The PCF only accepts 5QI 1 and 2, plus those in qos_profiles of pcf.yaml. They are lost when the session closes."
+],
+"La taula {} de {} té la versió {} i Kamailio espera la {}.": [
+"La tabla {} de {} tiene la versión {} y Kamailio espera la {}.",
+"Table {} in {} is at version {} and Kamailio expects {}."
+],
+"Comprova la versió de la imatge i fes una còpia de la base de dades abans de migrar la taula.": [
+"Comprueba la versión de la imagen y haz una copia de la base de datos antes de migrar la tabla.",
+"Check the image version and back up the database before migrating the table."
+],
+"PLMN · Comprova la xarxa seleccionada i el PLMN de la SIM.": [
+"PLMN · Comprueba la red seleccionada y el PLMN de la SIM.",
+"PLMN · Check the selected network and SIM PLMN."
+],
+"TA · Comprova el TAC del gNB i les àrees admeses per l’AMF.": [
+"TA · Comprueba el TAC del gNB y las áreas admitidas por el AMF.",
+"TA · Check the gNB TAC and the areas served by the AMF."
+],
+"Roaming · Revisa els permisos de la SIM en aquesta àrea.": [
+"Roaming · Revisa los permisos de la SIM en esta área.",
+"Roaming · Check SIM permissions in this area."
+],
+"MAC · Compara K i OP/OPc de la SIM i de l’abonat.": [
+"MAC · Compara K y OP/OPc de la SIM y del abonado.",
+"MAC · Compare SIM and subscriber K and OP/OPc."
+],
+"SQN · Comprova si la resincronització ha acabat amb un registre.": [
+"SQN · Comprueba si la resincronización terminó con un registro.",
+"SQN · Check for registration after resynchronization."
+],
+"Congestió · Revisa la càrrega de l’AMF.": [
+"Congestión · Revisa la carga del AMF.",
+"Congestion · Check AMF load."
+],
+"NSSAI · Compara SST i SD del gNB, l’AMF i l’abonat.": [
+"NSSAI · Compara SST y SD del gNB, el AMF y el abonado.",
+"NSSAI · Compare SST and SD across the gNB, AMF and subscriber."
+],
+"Últimes incidències de registre · AMF": [
+"Últimas incidencias de registro · AMF",
+"Recent registration issues · AMF"
+],
+"Registre posterior completat.": [
+"Registro posterior completado.",
+"Subsequent registration completed."
+],
+"Consulta els registres de l’AMF i de l’AUSF a aquesta hora.": [
+"Consulta los registros del AMF y del AUSF a esa hora.",
+"Check AMF and AUSF logs at that time."
+],
+"Sense dades": [
+"Sin datos",
+"No data"
+],
+"Interfícies 5G": [
+"Interfaces 5G",
+"5G interfaces"
+],
+"Últim esdeveniment per interfície i paquets acumulats de l’UPF. No és una prova de connectivitat.": [
+"Último evento por interfaz y paquetes acumulados del UPF. No confirma la conectividad actual.",
+"Last event per interface and cumulative UPF packets. Current connectivity is unverified."
 ]
 };
   // entrades amb parts variables ({} o {0}{1}...) -> expressions regulars

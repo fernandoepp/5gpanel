@@ -1757,16 +1757,22 @@ RE_KAM_VERSIO = re.compile(r'invalid version (\d+) for table (\w+) found, expect
 
 def _voip_motiu(c):
     """Mira les darreres línies del registre d'un contenidor que s'ha aturat. -> (línia, pista|None)
-    pista = {'taula','te','espera'} si és una base de Kamailio d'una versió anterior a la imatge (el
+    pista = {'taula','te','espera'} si la versió de la taula no coincideix amb la de la imatge (el
     contenidor només crea l'esquema si la base no existeix: passa en reconstruir la imatge)."""
-    rc, out = run([CFG['docker_bin'], 'logs', '--tail', '60', c], timeout=15)
+    # El diagnòstic és opcional: no ha de bloquejar els reintents del vigilant.
+    try:
+        rc, out = run([CFG['docker_bin'], 'logs', '--tail', '60', c], timeout=15)
+    except (subprocess.TimeoutExpired, OSError):
+        return None, None
+    if rc != 0:
+        return None, None
     linies = [l.strip() for l in (out or '').splitlines() if l.strip()]
     for l in reversed(linies):
         m = RE_KAM_VERSIO.search(l)
         if m:
             return l[-300:], {'taula': m.group(2), 'te': m.group(1), 'espera': m.group(3)}
     for l in reversed(linies):
-        if re.search(r'\b(ERROR|CRITICAL|FATAL|ALERT)\b', l):
+        if re.search(r'\b(ERROR|CRITICAL|FATAL|ALERT)\b', l, re.I):
             return l[-300:], None
     return (linies[-1][-300:] if linies else None), None
 
@@ -5214,6 +5220,23 @@ def pfcp_log(contenidor, n=3000):
     return None
 
 
+def interface_event(name):
+    """Última observació del contenidor. No implica connectivitat actual."""
+    pattern = {'amf': r'Number of gNBs is now (\d+)',
+               'sepp': r'(SEPP established|SEPP terminated|FQDN mismatch Sender|Cannot find SEPP Peer Node)'}[name]
+    try:
+        rc, log = run([CFG['docker_bin'], 'logs', '--timestamps', '--tail', '1000', name], timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if rc:
+        return None
+    for line in reversed(log.splitlines()):
+        match = re.search(pattern, line)
+        if match:
+            return {'value': match[1], 'ts': line.split(' ', 1)[0] if re.match(r'^\d{4}-', line) else None}
+    return None
+
+
 def upf_core_estat():
     if not upf_gestionat():
         raise LookupError('aquest equip no gestiona UPF')
@@ -5222,6 +5245,8 @@ def upf_core_estat():
     con = ENLLAC.upfs() if ENLLAC else []
     out = {**est, 'auto': j.get('auto', True), 'upf_id': j.get('upf_id') if est['mode'] == 'remot' else None,
            'des_de': j.get('des_de'), 'upfs': con, 'pfcp': pfcp_log('smf'), 'rep_upfs': ENLLAC is not None}
+    out['n2'] = interface_event('amf')
+    out['n32'] = interface_event('sepp')
     if est['mode'] == 'local':
         env = read_env()
         if _ip_ok(env.get('UPF_IP')):
