@@ -20,7 +20,7 @@ Implementación propia: cada función nueva se apunta aquí (y tiene su apartado
 - Métricas de radio por móvil (CQI, RI, MCS, velocidad, SNR) y gráficos; «No responde» cuando el gNB tiene un móvil que ya no contesta → [Métricas de radio](#métricas-de-radio-por-móvil-gnb-ocudu).
 - Capacidades de cada móvil (UE Capability Information: release, bandas, modulación, MIMO, VoNR), también en reposo → [Capacidades del móvil](#capacidades-del-móvil).
 - Diagnóstico de registro: últimos rechazos del AMF y fallos de autenticación 5G-AKA con la causa 5GMM y una pista de qué revisar (pestaña Estat) → [Diagnóstico e interfaces](#diagnóstico-de-registro-e-interfaces-5g).
-- Mapa de interfaces 5G (N2, N3, N4, N32) con el último evento de cada una y los paquetes del UPF (pestaña UPF) → [Diagnóstico e interfaces](#diagnóstico-de-registro-e-interfaces-5g).
+- Mapa de interfaces 5G (N2, N3, N4, N32) con el último evento de cada una y los paquetes del UPF (pestañas Estat y UPF) → [Diagnóstico e interfaces](#diagnóstico-de-registro-e-interfaces-5g).
 - Registros de contenedores y ficheros permitidos; copias y auditoría de cada acción.
 
 **Gestión**
@@ -554,4 +554,5 @@ Con la VoIP activada, el agente del core guarda la preferencia (`/var/lib/agent5
 ## Diagnóstico de registro e interfaces 5G
 
 - **Pestaña Estat → «Últimes incidències de registre · AMF»**: los últimos *Registration Reject* y fallos de 5G-AKA que ve el AMF, con la causa 5GMM y qué mirar (p. ej. #20 MAC → K y OP/OPc de la SIM y del abonado; #62 NSSAI → SST/SD del gNB, del AMF y del abonado). Si después el móvil se registra bien, sale como resuelto.
-- **Pestaña UPF → «Interfícies 5G»**: N2 (gNB ↔ AMF), N3 (gNB ↔ UPF, paquetes de subida y bajada acumulados), N4 (SMF ↔ UPF, asociación PFCP) y N32 (SEPP ↔ SEPP) con el último evento de cada una. Es informativo: no prueba la conectividad.
+- **Estat y UPF → «Interfícies 5G»**. Pulsa N2, N3, N4 o N32 para desplegar detalles. N2 muestra el último recuento de gNB del AMF. N4 identifica el último evento PFCP por IP, que puede corresponder a un UPF anterior. N32 aparece si el proyecto incluye SEPP. El color refleja el último evento de señalización disponible y no garantiza conectividad actual.
+- **Tráfico por UPF**. N3 indica paquetes GTP-U acumulados. Las tasas UL y DL se calculan entre dos lecturas de los bytes de las interfaces ogstun* y se animan cuando aumentan. Son medidas de tráfico IP y pueden variar aunque Open5GS publique ceros en N3. El guion indica que faltan muestras válidas.

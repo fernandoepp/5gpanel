@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v30';
+const VERSIO = 'v31';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -230,34 +230,90 @@ function incidentsRegistre(events) {
         hints[e.cause] || 'Consulta els registres de l’AMF i de l’AUSF a aquesta hora.'))));
 }
 
-function mapa5g(d) {
-  const remote = d.mode === 'remot';
-  const peer = remote && d.upf_id && (d.upfs || []).find(u => u.id === d.upf_id && u.connectat);
-  const metrics = remote ? (peer?.estat?.corrent && peer.estat.metriques) : d.metriques;
-  const total = metrics?.ok ? metrics.total : null;
-  const rx = total?.fivegs_ep_n3_gtp_indatapktn3upf;
-  const tx = total?.fivegs_ep_n3_gtp_outdatapktn3upf;
-  const pf = d.pfcp;
-  const link = (a, id, b, value, ts, alert) => el('div', { class: 'ruta5g' },
-    el('b', {}, a), el('div', { class: 'via5g' }, el('strong', {}, id)), el('b', {}, b),
-    el('div', { class: 'dada5g' }, el('span', { class: alert ? 'warn' : '' }, value || 'Sense dades'),
-      ts ? el('time', {}, local(ts)) : null));
-  return el('section', { class: 'card mapa5g' }, el('h2', {}, 'Interfícies 5G'),
-    el('p', { class: 'nota' }, 'Últim esdeveniment per interfície i paquets acumulats de l’UPF. No és una prova de connectivitat.'),
-    el('div', { class: 'rutes5g' },
-      link('gNB', 'N2 · NGAP', 'AMF', d.n2 && d.n2.value + ' gNB', d.n2?.ts, d.n2?.value === '0'),
-      link('gNB', 'N3 · GTP-U', 'UPF', [rx, tx].some(Number.isFinite) ?
-        'UL ↑ ' + (rx ?? '—') + '  ·  DL ↓ ' + (tx ?? '—') : null, metrics?.hora),
-      link('SMF', 'N4 · PFCP', 'UPF', pf && (pf.associat ? 'PFCP associated ' : 'PFCP de-associated ') + pf.ip,
-        pf?.quan, pf?.associat === false),
-      link('SEPP', 'N32 · Roaming', 'SEPP', d.n32?.value, d.n32?.ts, d.n32 && d.n32.value !== 'SEPP established')));
+const samples5g = new Map(), open5g = new Set(), pending5g = new Map();
+
+function rates5g(key, m) {
+  const tunnels = Object.entries(m?.interficies || {}).filter(([name]) => name.startsWith('ogstun')).sort();
+  const t = Date.parse(m?.hora);
+  const old = samples5g.get(key);
+  if (!tunnels.length || !Number.isFinite(t)) { samples5g.delete(key); return null; }
+  const bytes = tunnels.flatMap(([, v]) => [v.rx_bytes, v.tx_bytes]);
+  const names = tunnels.map(([name]) => name).join(',');
+  if (!bytes.every(Number.isFinite)) return null;
+  if (old && t <= old.t) return t === old.t ? old.rates : null;
+  const dt = old && (t - old.t) / 1000;
+  let rates = null;
+  if (old && dt <= 20 && old.names === names && bytes.every((v, i) => v >= old.bytes[i])) {
+    rates = [0, 0];
+    bytes.forEach((v, i) => { rates[i % 2] += (v - old.bytes[i]) * 8 / dt; });
+  }
+  samples5g.set(key, { t, names, bytes, rates });
+  return rates;
+}
+
+function mapa5g(d, core) {
+  const map = el('section', { class: 'card mapa5g' }, el('h2', {}, 'Interfícies 5G'),
+    el('p', { class: 'nota' }, 'Obre cada enllaç per veure’n els detalls. Els colors de senyalització indiquen l’últim esdeveniment.'));
+  const node = text => el('b', {}, text);
+  const link = (id, label, value, state, detail) => {
+    const key = JSON.stringify([core, id]);
+    return el('details', { class: 'via5g ' + state, open: open5g.has(key), ontoggle: e => {
+      if (e.target.isConnected) e.target.open ? open5g.add(key) : open5g.delete(key);
+    } }, el('summary', {}, el('strong', {}, label), el('span', {}, value || 'Sense dades')),
+    el('p', {}, detail));
+  };
+  const signal = value => value == null ? '' : value ? 'ok' : 'error';
+  const row = (...items) => el('div', { class: 'ruta5g' }, items);
+  map.append(row(node('gNB'), link('n2', 'N2 · NGAP', d.n2 && d.n2.value + ' gNB',
+    signal(d.n2 && Number(d.n2.value) > 0), 'AMF · SCTP · ' + (local(d.n2?.ts) || '—')), node('AMF')));
+  const peers = d.pfcp_peers || (d.pfcp ? { [d.pfcp.ip]: d.pfcp } : {});
+  const rows = (d.upfs || []).map(u => ({ id: u.id, ip: u.ip,
+    metrics: u.connectat && u.estat?.corrent ? u.estat.metriques : null }));
+  if (d.mode === 'local') rows.unshift({ id: 'Core', ip: d.local_ip, metrics: d.metriques });
+  if (d.mode === 'remot' && d.ip && !rows.some(r => r.ip === d.ip)) rows.push({ip:d.ip});
+  for (const ip of Object.keys(peers)) if (!rows.some(r => r.ip === ip)) rows.push({ip});
+  for (const {id, ip, metrics} of rows) {
+    const key = JSON.stringify([core, id, ip]);
+    const pf = peers[ip];
+    const total = metrics?.ok && metrics.total;
+    const rx = total ? total.fivegs_ep_n3_gtp_indatapktn3upf : null;
+    const tx = total ? total.fivegs_ep_n3_gtp_outdatapktn3upf : null;
+    const rates = rates5g(key, metrics);
+    const speed = n => n >= 1e6 ? (n / 1e6).toFixed(2) + ' Mbit/s' : n >= 1000 ? (n / 1000).toFixed(1) + ' kbit/s' : Math.round(n) + ' bit/s';
+    const flow = (i, label) => el('span', { class: rates?.[i] > 0 ? 'flux5g' : '' }, label + (rates ? speed(rates[i]) : '—'));
+    map.append(el('div', { class: 'tram5g' },
+      el('h3', {}, ['UPF', id, ip].filter(Boolean).join(' · ')),
+      row(node('gNB'), link(key+'n3', 'N3 · GTP-U', [rx, tx].some(Number.isFinite) ?
+        'UL ↑ ' + (rx ?? '—') + '  ·  DL ↓ ' + (tx ?? '—') : null, '',
+        'GTP-U · ' + (local(metrics?.hora) || '—') + ' · ' + 'Paquets acumulats'),
+        node('UPF'), link(key+'n4', 'N4 · PFCP', pf ? (pf.associat ? 'Associated' : 'De-associated') : null,
+          signal(pf?.associat), [ip, local(pf?.quan)].filter(Boolean).join(' · ') || '—'), node('SMF')),
+      el('div', { class:'tun5g' }, el('code', {}, 'ogstun*'), flow(0,'UL ↑ '), flow(1,'DL ↓ '),
+        el('small', {}, 'Trànsit IP dels túnels, separat dels comptadors N3.'))));
+  }
+  if (d.n32_config ?? !!d.n32) map.append(row(node('SEPP'), link('n32', 'N32 · Roaming', d.n32?.value,
+    signal(d.n32 && d.n32.value === 'SEPP established'), local(d.n32?.ts) || '—'), node('SEPP')));
+  return map;
+}
+
+async function estatMapa5g(t, box) {
+  const id = t.desti;
+  if (!pending5g.has(id)) pending5g.set(id, api('GET', '/api/upf/' + id).finally(() => pending5g.delete(id)));
+  try {
+    const data = await pending5g.get(id);
+    if (box.isConnected) box.replaceChildren(mapa5g(data, id));
+  } catch {
+    if (box.isConnected) box.replaceChildren(el('p', {class:'warn'}, 'Interfícies 5G · Sense dades'));
+  }
 }
 
 async function carregaEstat() {
   let d;
   if (estatTick++ % 6 === 0 || !$('#estat-equips').children.length) pintaEquips(false);
   try { d = await api('GET', '/api/status'); } catch (e) { return; }
-  const g = $('#estat-graella'); g.replaceChildren();
+  const g = $('#estat-graella');
+  const maps = new Map([...g.querySelectorAll('[data-map-core]')].map(b => [b.dataset.mapCore, b]));
+  g.replaceChildren();
   for (const t of d.destins) {
     const nom = ME.titols[t.desti] || t.desti;
     const sec = el('section', { class: 'card equip' });
@@ -269,6 +325,11 @@ async function carregaEstat() {
     if (!t.ok) {
       sec.append(el('p', { class: 'error' }, `Agent no accessible: ${t.error}`));
       g.append(sec); continue;
+    }
+    if (t.rol === 'core' && t.agent.upf_gestionat) {
+      const box = maps.get(t.desti) || el('div', { 'data-map-core': t.desti });
+      sec.append(box);
+      if (!document.hidden) estatMapa5g(t, box);
     }
     if (t.incidents?.length) sec.append(incidentsRegistre(t.incidents));
     if (t.metriques.length) {
@@ -1941,7 +2002,7 @@ async function carregaUpf() {
   }
   if (!d.rep_upfs) card.append(el('p', { class: 'warn' }, 'L\'agent del core no rep equips (enllaç desactivat): actualitza l\'agent.'));
   if (!remot && d.metriques) card.append(el('h3', {}, 'UPF del core'), taulaMetriquesUpf(d.metriques));
-  box.replaceChildren(mapa5g(d), card);
+  box.replaceChildren(mapa5g(d, t), card);
 
   const lc = el('div', { class: 'card' }, el('h2', {}, 'PCs amb UPF connectats al core'));
   if (!upfs.length) lc.append(el('p', { class: 'nota' }, 'Cap. Per afegir-ne un: al core, sudo emparella-upf <nom>, i al PC del UPF, l\'ordre que surt (install_upf.sh amb el codi). La resta es fa sol.'));

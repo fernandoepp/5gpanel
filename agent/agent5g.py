@@ -5207,17 +5207,21 @@ def upf_metriques(ip, port=9091):
     return res
 
 
-def pfcp_log(contenidor, n=3000):
+def pfcp_log(contenidor, n=3000, per_ip=False):
     """Darrera associació PFCP que diu el log (Open5GS: "PFCP associated [ip]:8805")."""
     rc, out = run([CFG['docker_bin'], 'logs', '--tail', str(n), '--timestamps', contenidor], timeout=20)
     if rc != 0:
         return None
+    peers = {}
     for l in reversed(out.splitlines()):
         m = re.search(r'PFCP (de-)?associated\s*\[?([0-9a-fA-F.:]+?)\]?(:\d+)?\s*$', l) or \
             re.search(r'PFCP (de-)?associated.*?\[([0-9a-fA-F.:]+)\]', l)
         if m:
-            return {'associat': not m.group(1), 'ip': m.group(2), 'quan': l.split(' ', 1)[0], 'linia': l[-200:]}
-    return None
+            event = {'associat': not m.group(1), 'ip': m.group(2), 'quan': l.split(' ', 1)[0], 'linia': l[-200:]}
+            if not per_ip:
+                return event
+            peers.setdefault(event['ip'], event)
+    return peers if per_ip else None
 
 
 def interface_event(name):
@@ -5243,12 +5247,15 @@ def upf_core_estat():
     est = upf_estat_fitxers()
     j = upf_json()
     con = ENLLAC.upfs() if ENLLAC else []
-    out = {**est, 'auto': j.get('auto', True), 'upf_id': j.get('upf_id') if est['mode'] == 'remot' else None,
-           'des_de': j.get('des_de'), 'upfs': con, 'pfcp': pfcp_log('smf'), 'rep_upfs': ENLLAC is not None}
+    peers = pfcp_log('smf', per_ip=True) or {}
+    out = {**est, 'pfcp_peers': peers, 'auto': j.get('auto', True), 'upf_id': j.get('upf_id') if est['mode'] == 'remot' else None,
+           'des_de': j.get('des_de'), 'upfs': con, 'pfcp': next(iter(peers.values()), None), 'rep_upfs': ENLLAC is not None}
     out['n2'] = interface_event('amf')
     out['n32'] = interface_event('sepp')
+    env = read_env()
+    out['n32_config'] = any(re.match(r'^  sepp:', line) for line in _read_lines(_compose_path()))
     if est['mode'] == 'local':
-        env = read_env()
+        out['local_ip'] = env.get('UPF_IP')
         if _ip_ok(env.get('UPF_IP')):
             out['metriques'] = upf_metriques(env['UPF_IP'])
     return out

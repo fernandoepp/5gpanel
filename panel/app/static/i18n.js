@@ -3723,6 +3723,26 @@
 "Últim esdeveniment per interfície i paquets acumulats de l’UPF. No és una prova de connectivitat.": [
 "Último evento por interfaz y paquetes acumulados del UPF. No confirma la conectividad actual.",
 "Last event per interface and cumulative UPF packets. Current connectivity is unverified."
+],
+"Obre cada enllaç per veure’n els detalls. Els colors de senyalització indiquen l’últim esdeveniment.": [
+"Abre cada enlace para ver los detalles. Los colores de señalización indican el último evento.",
+"Open each link for details. Signalling colours reflect the last event."
+],
+"Trànsit IP dels túnels, separat dels comptadors N3.": [
+"Tráfico IP de los túneles, separado de los contadores N3.",
+"IP tunnel traffic, separate from N3 counters."
+],
+"Interfícies 5G · Sense dades": [
+"Interfaces 5G · Sin datos",
+"5G interfaces · No data"
+],
+"Associated": [
+"Asociado",
+"Associated"
+],
+"De-associated": [
+"Desasociado",
+"De-associated"
 ]
 };
   // entrades amb parts variables ({} o {0}{1}...) -> expressions regulars
