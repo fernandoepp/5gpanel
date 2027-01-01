@@ -484,3 +484,14 @@ dialog.dlg-visor { inline-size: min(80rem, 96vw); }
 /* telefonia */
 #tab-telefonia textarea { inline-size: 100%; max-inline-size: 60ch; }
 .tel-qr { inline-size: clamp(10rem, 40vw, 16rem); block-size: auto; background: oklch(1 0 0); }
+
+/* Capacitats de cada mòbil */
+.ue-caps { display: flex; flex-direction: column; gap: var(--esp-1); }
+.ue-caps p.nota { margin: 0; }
+.ue-caps button.petit { align-self: flex-start; }
+tr.fila-cella td { background: color-mix(in oklch, var(--ok) 12%, transparent); }
+td.ok { color: var(--ok); } td.error { color: var(--err); }
+.taula-desplaca { overflow-x: auto; }
+pre.caps-json { max-block-size: 50vh; overflow: auto; font-family: var(--mono); font-size: var(--fs--1); margin-block-start: var(--esp-2); }
+#ue-caps-llista { margin-block-start: var(--esp-6); }
+#ue-caps-llista td { white-space: nowrap; }

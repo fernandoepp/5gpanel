@@ -94,7 +94,7 @@
       <label class="interruptor"><input id="ue-auto" type="checkbox" role="switch" checked> Actualització automàtica</label>
     </div>
     <div id="ue-taula"></div>
-    <footer class="info-pag" hidden><h2>Informació</h2><div class="info-cos"><p class="nota" id="ue-fonts"></p></div></footer>
+    <footer class="info-pag" hidden><h2>Informació</h2><div class="info-cos"><p class="nota" id="ue-fonts"></p><p class="nota">Capacitats del mòbil: el que el mòbil declara al gNB quan es connecta (release, bandes, modulació màxima, capes MIMO, VoNR...). L'agent de la ràdio ho llegeix del log del gNB, que ha de tenir rrc_level: debug. Si el mòbil ja estava registrat, el core passa al gNB les capacitats guardades i el log només porta el contingut en hexadecimal: el panell el reconeix si abans l'ha vist descodificat. L'empremta identifica el contingut, no el mòbil: dos mòbils iguals donen la mateixa.</p></div></footer>
   </section>
 
   <section id="tab-logs" class="tab" hidden>

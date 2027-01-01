@@ -31,7 +31,7 @@ def associa(viu, radios):
         pendents = []
         for m in d.get('ues') or []:
             # historial (files amb els camps de hist_camps; t en segons epoch): el navegador l'acumula per IMSI
-            m = dict(m, radio=r['titol'], desti=r['desti'], hist_camps=camps)
+            m = dict(m, radio=r['titol'], desti=r['desti'], hist_camps=camps, banda_cella=d.get('banda_cella'))
             u = per_amf.get(_s(m.get('amf_ue_ngap_id')))
             if u and (m.get('ran_ue_ngap_id') is None or u.get('ran_ue_ngap_id') is None
                       or _s(m['ran_ue_ngap_id']) == _s(u['ran_ue_ngap_id'])):

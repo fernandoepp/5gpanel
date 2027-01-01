@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v24';
+const VERSIO = 'v25';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -845,9 +845,11 @@ function fitxaUE(u) {
 
   const radio = el('div', { class: 'ue-radio', 'data-imsi': u.imsi || '', 'data-estat': u.estat || '', 'data-titol': titol });
   omplirRadio(radio);
+  const caps = el('div', { class: 'ue-caps', 'data-imsi': u.imsi || '', 'data-estat': u.estat || '', 'data-titol': titol });
+  omplirCaps(caps);
   return el('article', { class: `card ue estat-${cls}` }, cap,
     el('div', { class: 'ue-cols' }, el('div', {}, el('h3', {}, 'Identitat'), ident), el('div', {}, el('h3', {}, 'Xarxa'), xarxa)),
-    radio, sess, ips, comptes, avisos, uas, act);
+    radio, caps, sess, ips, comptes, avisos, uas, act);
 }
 
 const OBERTS = new Set();   // fitxes amb l'activitat desplegada (es manté en refrescar)
@@ -862,15 +864,21 @@ function pintaUEs(box, d, t, carregant) {
   if (carregant) d.dispositius.forEach((u) => { const h = (HIST_UE[t] || {})[clau(u)]; if (h && !(u.events || []).length) u.events = h; });
   else HIST_UE[t] = Object.fromEntries(d.dispositius.map((u) => [clau(u), u.events || []]));
   $('#ue-fonts').textContent = `Font: estat en viu de l'AMF i l'SMF (${f.estat_viu || '—'}); historial dels logs (${carregant ? 'carregant…' : (f.historial || '—')}). Actualitzat ${new Date().toLocaleTimeString()}.`;
-  if (!d.dispositius.length) { box.replaceChildren(el('p', { class: 'nota' }, 'L\'AMF no té cap dispositiu ara mateix.')); return; }
+  if (!d.dispositius.length) {
+    box.replaceChildren(el('p', { class: 'nota' }, 'L\'AMF no té cap dispositiu ara mateix.'), el('div', { id: 'ue-caps-llista' }));
+    pintaCapsLlista();
+    return;
+  }
   const n = (e) => d.dispositius.filter((u) => u.estat === e).length;
   box.replaceChildren(
     el('p', { class: 'resum' }, `${d.dispositius.length} dispositius · `, el('span', { class: 'ok' }, `${n('connectat') + n('inactiu')} connectats`),
       n('inactiu') ? ` (${n('inactiu')} en repòs)` : '', ' · ', `${n('desregistrat')} desregistrats`,
       carregant ? el('span', { class: 'nota' }, ' · carregant l\'historial…') : null),
     el('div', { id: 'ue-radio-sense' }),
-    el('div', { class: 'graella ues' }, d.dispositius.map(fitxaUE)));
+    el('div', { class: 'graella ues' }, d.dispositius.map(fitxaUE)),
+    el('div', { id: 'ue-caps-llista' }));
   pintaRadioSense();
+  pintaCapsLlista();
 }
 
 // ------------------------------------------------------------ mètriques de ràdio per mòbil
@@ -1074,6 +1082,153 @@ function pintaRadioSense() {
     ss.map((m) => `RNTI ${m.rnti} (${m.radio}, CQI ${m.cqi ?? '—'}, ↓ ${mbps(m.dl_brate)})`).join(', '),
     '. Per associar-les cal rrc_level i ngap_level a info (o debug) a la secció log del gNB.')] : []));
 }
+// ------------------------------------------------------------ capacitats de cada mòbil
+// El que el mòbil diu al gNB que sap fer (UE Capability Information): release, bandes, modulacions,
+// capes MIMO, VoNR... L'agent de la ràdio ho treu del log del gNB (cal rrc_level: debug). Surt a cada
+// connexió; el panell l'associa al mòbil igual que les mètriques de ràdio (RNTI -> NGAP -> IMSI) i el
+// navegador recorda l'última de cada mòbil mentre la pàgina és oberta.
+const CAPS_IMSI = {};          // imsi -> {caps, desti, radio, banda_cella}
+const CAPS_NOM = {};           // id d'entrada -> nom de la fitxa (per a la llista)
+let CAPS_LLISTA = null;        // última resposta de /api/capacitats
+let CAPS_OBERT = false;
+const MOD_TXT = { qam1024: '1024QAM', qam256: '256QAM', qam64: '64QAM', qam16: '16QAM', qpsk: 'QPSK' };
+const modTxt = (m) => MOD_TXT[m] || m || '—';
+const relTxt = (r) => (r ? r.replace(/^rel(\d+)/, 'Rel-$1') : '—');
+const siNo = (v) => (v ? 'sí' : 'no');
+function capesTxt(r) { return `${r.capes_dl ?? 1} ↓ · ${r.capes_ul ?? 1} ↑`; }
+function bandaCella(r, banda) {
+  if (!banda) return null;
+  const b = (r.bandes || []).find((x) => x.banda === banda);
+  return b ? ['ok', `n${banda} sí`] : ['error', `n${banda} no`];
+}
+const TIP_CAPS = 'El que el mòbil declara al gNB quan es connecta (UE Capability Information, TS 38.331). És el que diu que sap fer, no el que fa servir ara.';
+function fitxaCapsResum(c, banda, onDetall) {
+  const r = c.resum;
+  if (!r) return [el('p', { class: 'nota' }, 'El mòbil ja estava registrat: el core ha passat al gNB les capacitats que guardava i el log no les porta descodificades. Sortiran quan es vegi aquest mateix contingut descodificat en una connexió nova (mode avió i tornar).')];
+  const bc = bandaCella(r, banda);
+  const xips = [
+    ['Release', relTxt(r.release), '', 'Versió de la norma 3GPP que declara el mòbil'],
+    ['↓', modTxt(r.mod_dl), r.qam1024_dl ? 'ok' : '', `Modulació màxima de baixada. 1024QAM: ${siNo(r.qam1024_dl)} (capacitat de la Release 17, per banda)`],
+    ['↑', modTxt(r.mod_ul), '', 'Modulació màxima de pujada'],
+    ['MIMO', capesTxt(r), '', 'Capes MIMO màximes que declara (baixada · pujada)'],
+    bc ? ['cel·la', bc[1], bc[0], 'Si el mòbil declara la banda que fa servir el gNB'] : null,
+    ['VoNR', siNo(r.vonr), r.vonr ? 'ok' : '', 'Veu sobre 5G (voiceOverNR)'],
+  ].filter(Boolean);
+  return [el('div', { class: 'xips' }, xips.map(([k, v, cl, tip]) => el('span', { class: `xip ${cl}`, title: tip }, el('b', {}, v), ' ', k))),
+    onDetall ? el('button', { type: 'button', class: 'petit', onclick: onDetall }, 'Detall') : null];
+}
+function omplirCaps(box) {
+  const c = CAPS_IMSI[box.dataset.imsi];
+  const cap = el('h3', { title: TIP_CAPS }, 'Capacitats del mòbil');
+  if (!c) {
+    box.replaceChildren(cap, el('p', { class: 'nota' }, box.dataset.estat === 'connectat'
+      ? 'Encara no. Surten quan el mòbil es connecta al gNB amb el log RRC en debug.'
+      : 'Sortiran la propera vegada que es connecti al gNB.'));
+    return;
+  }
+  box.replaceChildren(cap, ...fitxaCapsResum(c.caps, c.banda_cella, () => obreCaps(c.caps, c.desti, box.dataset.titol, c.banda_cella)));
+}
+function desaCapsDe(per_imsi) {
+  for (const [imsi, m] of Object.entries(per_imsi || {})) {
+    if (!m.caps) continue;
+    CAPS_IMSI[imsi] = { caps: m.caps, desti: m.desti, radio: m.radio, banda_cella: m.banda_cella };
+    const box = document.querySelector(`#ue-taula .ue-caps[data-imsi="${CSS.escape(imsi)}"]`);
+    CAPS_NOM[m.caps.id] = (box && box.dataset.titol) || `IMSI ${imsi}`;
+  }
+}
+
+// ---- finestra de detall
+let DLG_CAPS = null;
+function obreCaps(c, desti, titol, banda) {
+  if (!DLG_CAPS) { DLG_CAPS = el('dialog', { class: 'dlg-grafs dlg-caps' }); document.body.append(DLG_CAPS); }
+  const r = c.resum || {};
+  const d = kv([
+    ['Release', relTxt(r.release)],
+    ['Origen', c.font === 'AMF' ? 'guardades al core (el mòbil ja estava registrat)' : 'enviades pel mòbil en connectar-se'],
+    ['Hora (log del gNB)', c.ts ? c.ts.replace('T', ' ') : null],
+    ['Modulació màxima', `${modTxt(r.mod_dl)} ↓ · ${modTxt(r.mod_ul)} ↑`],
+    ['256QAM de baixada', siNo(r.qam256_dl)],
+    ['1024QAM de baixada', r.qam1024_dl ? `sí (${(r.bandes || []).filter((b) => b.qam1024_dl || b.qam1024_dl_2mimo).map((b) => `n${b.banda}`).join(', ')})` : 'no'],
+    ['Capes MIMO màximes', capesTxt(r)],
+    ['Ample màxim per portadora', r.ample_dl_mhz ? `${r.ample_dl_mhz} MHz ↓ · ${r.ample_ul_mhz ?? '—'} MHz ↑` : null],
+    ['Separació de subportadores', (r.scs_khz || []).length ? r.scs_khz.map((x) => `${x} kHz`).join(', ') : null],
+    ['Agregació de portadores', r.combinacions ? `fins a ${r.ca_portadores_dl} portadores ↓ · ${(r.combinacions_txt || []).join(', ')}` : 'no declara combinacions'],
+    ['VoNR (veu sobre 5G)', siNo(r.vonr)],
+    ['Estat RRC inactiu', siNo(r.inactiu)],
+    ['RedCap (dispositiu reduït)', siNo(r.redcap)],
+    ['Bandes LTE', (r.bandes_lte || []).length ? r.bandes_lte.slice().sort((a, b) => a - b).map((x) => `B${x}`).join(' ') : null],
+  ]);
+  const fila = (b) => el('tr', { class: b.banda === banda ? 'fila-cella' : '' },
+    el('td', {}, el('b', {}, `n${b.banda}`), b.banda === banda ? ' (cel·la)' : ''),
+    el('td', {}, b.potencia || 'pc3'),
+    el('td', {}, b.capes_dl ? `${b.capes_dl} ↓ · ${b.capes_ul ?? 1} ↑` : '—'),
+    el('td', {}, b.mod_dl ? `${modTxt(b.mod_dl)} ↓ · ${modTxt(b.mod_ul)} ↑` : '—'),
+    el('td', {}, siNo(b.qam256_ul)),
+    el('td', {}, b.qam1024_dl || b.qam1024_dl_2mimo ? 'sí' : 'no'),
+    el('td', {}, b.ample_dl_mhz ? `${b.ample_dl_mhz} MHz` : '—'));
+  const taula = (r.bandes || []).length ? el('table', { class: 'taula-neta' },
+    el('thead', {}, el('tr', {}, ['Banda', 'Potència', 'MIMO', 'Modulació', '256QAM ↑', '1024QAM ↓', 'Ample ↓'].map((h) => el('th', {}, h)))),
+    el('tbody', {}, r.bandes.map(fila))) : null;
+  const pre = el('pre', { class: 'caps-json' }, 'Carregant…');
+  let json = null;
+  const baixa = el('button', { type: 'button', class: 'petit', disabled: true, onclick: () => {
+    const a = el('a', { href: URL.createObjectURL(new Blob([json], { type: 'application/json' })), download: `capacitats_${c.empremta}.json` });
+    a.click(); URL.revokeObjectURL(a.href);
+  } }, 'Descarrega .json');
+  const det = el('details', { ontoggle: async (ev) => {
+    if (!ev.target.open || json) return;
+    try {
+      const j = await api('GET', `/api/capacitats/${desti}/${c.empremta}`);
+      json = JSON.stringify(j.json, null, 2); pre.textContent = json; baixa.disabled = false;
+    } catch (e) { pre.textContent = e.message; }
+  } }, el('summary', {}, 'JSON complet (tal com el descodifica el gNB)'), baixa, pre);
+  DLG_CAPS.replaceChildren(el('div', { class: 'dlg-cap' }, el('h2', {}, `Capacitats · ${titol || ''}`),
+    el('button', { type: 'button', onclick: () => DLG_CAPS.close(), 'aria-label': 'Tanca' }, 'Tanca')),
+  el('div', { class: 'dlg-cos' }, c.resum ? [d, taula ? el('h3', {}, 'Per banda') : null, taula,
+    el('p', { class: 'nota' }, 'MIMO, modulació i ample per banda surten de les combinacions d\'una sola banda que declara el mòbil; on no n\'hi ha, «—».'), det]
+    : fitxaCapsResum(c, banda, null)));
+  if (!DLG_CAPS.open) DLG_CAPS.showModal();
+}
+
+// ---- llista de totes les connexions vistes pels gNB (també les que no s'han pogut associar)
+function pintaCapsLlista() {
+  const box = $('#ue-caps-llista');
+  if (!box) return;
+  const files = [], errs = [];
+  for (const r of (CAPS_LLISTA && CAPS_LLISTA.radios) || []) {
+    const avis = r.error || r.avis || (r.log && r.log !== 'ok' ? r.log : null);
+    if (avis) errs.push(`${r.titol}: ${avis}`);
+    if (r.error) continue;
+    for (const e of r.entrades || []) files.push({ ...e, desti: r.desti, radio: r.titol, banda_cella: r.banda_cella });
+  }
+  files.sort((a, b) => (b.ts || '').localeCompare(a.ts || ''));
+  const fila = (e) => {
+    const r = e.resum, bc = r ? bandaCella(r, e.banda_cella) : null;
+    return el('tr', {},
+      el('td', {}, (e.ts || '').replace('T', ' ')),
+      el('td', {}, e.radio), el('td', {}, e.rnti),
+      el('td', {}, CAPS_NOM[e.id] || '—'),
+      el('td', {}, e.font === 'AMF' ? 'core' : 'mòbil'),
+      el('td', {}, r ? relTxt(r.release) : '—'),
+      el('td', {}, r ? `${modTxt(r.mod_dl)} ↓ · ${modTxt(r.mod_ul)} ↑` : 'sense descodificar'),
+      el('td', {}, r ? capesTxt(r) : '—'),
+      el('td', { class: bc ? bc[0] : '' }, bc ? bc[1] : '—'),
+      el('td', {}, r ? siNo(r.vonr) : '—'),
+      el('td', {}, el('code', { title: 'Empremta del contingut: mateix valor = mateixes capacitats (pot ser el mateix mòbil o un altre d\'idèntic)' }, e.empremta.slice(0, 6))),
+      el('td', {}, el('button', { type: 'button', class: 'petit', onclick: () => obreCaps(e, e.desti, CAPS_NOM[e.id] || `RNTI ${e.rnti}`, e.banda_cella) }, 'Detall')));
+  };
+  const difs = new Set(files.map((e) => e.empremta)).size;
+  box.replaceChildren(el('details', { open: CAPS_OBERT, ontoggle: (ev) => { CAPS_OBERT = ev.target.open; } },
+    el('summary', {}, `Capacitats rebudes pels gNB (${files.length} connexions, ${difs} continguts diferents)`),
+    errs.length ? el('p', { class: 'warn' }, errs.join(' · ')) : null,
+    files.length ? el('div', { class: 'taula-desplaca' }, el('table', { class: 'taula-neta' },
+      el('thead', {}, el('tr', {}, ['Hora (gNB)', 'Ràdio', 'RNTI', 'Mòbil', 'Origen', 'Release', 'Modulació', 'MIMO', 'Cel·la', 'VoNR', 'Empremta', ''].map((h) => el('th', {}, h)))),
+      el('tbody', {}, files.map(fila)))) : el('p', { class: 'nota' }, 'Cap encara.')));
+}
+async function carregaCaps() {
+  try { CAPS_LLISTA = await api('GET', '/api/capacitats'); } catch (e) { CAPS_LLISTA = { radios: [{ titol: 'panell', error: e.message, entrades: [] }] }; }
+  pintaCapsLlista();
+}
 async function carregaRadioUE(t) {
   if (!t) return;
   const seq = ++SEQ_RADIO;
@@ -1082,11 +1237,13 @@ async function carregaRadioUE(t) {
     if (seq !== SEQ_RADIO || t !== $('#ue-desti').value) return;
     RADIO_UE[t] = r;
     for (const [imsi, m] of Object.entries(r.per_imsi || {})) acumulaHist(imsi, m);
+    desaCapsDe(r.per_imsi);
   } catch (e) {
     if (seq !== SEQ_RADIO) return;
     RADIO_UE[t] = { per_imsi: {}, sense_mobil: [], fonts: { 'ràdio': e.message } };
   }
   document.querySelectorAll('#ue-taula .ue-radio').forEach(omplirRadio);
+  document.querySelectorAll('#ue-taula .ue-caps').forEach(omplirCaps);
   pintaDialeg();
   pintaRadioSense();
 }
@@ -1102,6 +1259,7 @@ async function carregaUEs() {
     if (seq !== SEQ_UE) return;
     pintaUEs(box, d, t, true);
     carregaRadioUE(t);          // en paral·lel amb l'historial; no l'espera ningú
+    carregaCaps();
   } catch (e) {
     if (seq === SEQ_UE) box.replaceChildren(el('p', { class: 'error' }, e.message));
     return;

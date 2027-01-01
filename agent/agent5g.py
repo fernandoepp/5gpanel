@@ -38,6 +38,7 @@ permès. Només sap fer operacions d'una llista blanca:
   GET  /gnbs                   -> gNB que han fet NG Setup (captura NGAP + /var/lib/agent5g/gnbs.json)
   GET  /estat5g                -> estat en viu de l'AMF i l'SMF (API JSON d'Open5GS: gNB, UEs, sessions PDU)
   GET  /radio_ues              -> mètriques de ràdio per UE del gNB (CQI, RI, MCS, velocitat...)
+  GET  /ue_caps[?empremta=]    -> capacitats que declara cada mòbil al gNB (UE Capability Information)
                                   amb els identificadors NGAP de cada RNTI (log del gNB)
   GET  /audit?tail=N
   POST /terminal               -> {"accio": "obre", "contenidor"} | {"accio": "io", "id", "entrada" (base64),
@@ -3498,7 +3499,8 @@ HIST_CAMPS = ('cqi', 'dl_ri', 'ul_ri', 'dl_mcs', 'ul_mcs', 'dl_brate', 'ul_brate
               'ul_nof_ok', 'ul_nof_nok', 'pusch_snr_db', 'pusch_rsrp_db')
 HIST_MAX = 300
 RADIO = {'ues': {}, 'hist': {}, 'connectat': False, 'error': None, 'darrer': None, 'versio': None,
-         'fil': None, 'demanat': 0.0, 'log': {'ino': None, 'pos': 0, 'rnti': {}, 'idx': {}, 'ids': {}, 'linies': 0}}
+         'fil': None, 'demanat': 0.0, 'log': {'ino': None, 'pos': 0, 'rnti': {}, 'idx': {}, 'ids': {}, 'linies': 0,
+                 'caps': None, 'hex': {}, 'bloc_ue': None, 'rat': None, 'caps_buit': None, 'caps_ts': None}}
 RADIO_LOCK = threading.Lock()
 RE_RNTI = re.compile(r'\[(?:RRC|CU-CP)\s*\].*?\bue=(\d+) c-rnti=(0x[0-9a-fA-F]+)')
 RE_NGAP = re.compile(r'\[NGAP\s*\].*?\bue=(\d+) ran_ue=(\d+)(?: amf_ue=(\d+))?')
@@ -3689,7 +3691,8 @@ def _radio_log(cfg):
     except OSError:
         return 'no puc llegir el log del gNB'
     if st['ino'] != info.st_ino or info.st_size < st['pos']:   # fitxer nou (gNB reiniciat)
-        st.update(ino=info.st_ino, pos=max(0, info.st_size - (8 << 20)), rnti={}, idx={}, ids={}, linies=0)
+        st.update(ino=info.st_ino, pos=max(0, info.st_size - (8 << 20)), rnti={}, idx={}, ids={}, linies=0,
+                  caps=None, hex={}, bloc_ue=None, rat=None, caps_buit=None, caps_ts=None)
     if info.st_size == st['pos']:
         return None
     with open(path, 'rb') as fh:
@@ -3698,6 +3701,8 @@ def _radio_log(cfg):
     tall = dades.rfind(b'\n') + 1                     # només línies senceres
     st['pos'] += tall
     for l in dades[:tall].decode('utf-8', 'replace').splitlines():
+        if _caps_linia(st, l):
+            continue
         m = RE_RNTI.search(l)
         if m:
             idx, rnti = int(m.group(1)), int(m.group(2), 16)
@@ -3745,14 +3750,388 @@ def radio_ues():
             idx = st['rnti'].get(int(m['rnti'], 16))
             m['cu_ue'] = idx
             m.update(st['ids'].get(idx, {}) if idx is not None else {})
+            c = _caps_de(m['rnti'], idx) if idx is not None else None
+            if c:
+                m['caps'] = {k: c.get(k) for k in ('id', 'ts', 'font', 'empremta', 'resum')}
             m['edat_s'] = round(time.time() - m.pop('t'), 1)
             out.append(m)
     return {'ts': now(), 'connectat': RADIO['connectat'], 'error': RADIO['error'],
             'darrer': dt.datetime.fromtimestamp(RADIO['darrer'], dt.timezone.utc).isoformat(timespec='seconds')
             if RADIO['darrer'] else None,
-            'radio_ip': read_env().get('RADIO_IP'), 'ues': out, 'hist_camps': ['t', *HIST_CAMPS],
+            'radio_ip': read_env().get('RADIO_IP'), 'banda_cella': _banda_cella(), 'ues': out, 'hist_camps': ['t', *HIST_CAMPS],
             'log': err_log or ('ok' if st['linies'] else 'el log del gNB no té línies RRC/NGAP (cal rrc_level i ngap_level: info)')}
 
+
+# ---------------------------------------------------------------- capacitats de cada mòbil (ocudu)
+# En connectar-se, cada mòbil diu al gNB què sap fer (missatge RRC «UE Capability Information»,
+# TS 38.331): release, bandes, modulacions, capes MIMO, VoNR... Amb rrc_level: debug, ocudu escriu
+# al log (mostra real del 29/12/2026):
+#   ... [RRC     ] [D] ue=0 c-rnti=0x4601: Containerized ueCapabilityInformation: [
+#                     "rat-Type": "nr",
+#                     "ue-CapabilityRAT-Container": "f9a0f3b0..."      <- el contenidor en hex (UPER)
+#   ... [RRC     ] [D] ue=0 c-rnti=0x4601: UE Capabilities:
+#   {
+#     "accessStratumRelease": "rel15",                                   <- el mateix, descodificat
+#     ...
+#   }                                                                    <- "}" sense sagnat
+# Però si el mòbil ja estava registrat, l'AMF passa al gNB les capacitats que va guardar i el gNB no
+# les torna a demanar: llavors el log només porta el hex, sense descodificar (el 29/12, 15 de 21
+# connexions):
+#   ... ue=4 c-rnti=0x4605: UE Capabilities:
+#   ... ue=4 c-rnti=0x4605: {
+#     "rat-Type": "nr",
+#     "ue-CapabilityRAT-Container": "e9a05380..."
+#   }
+# Per no haver de descodificar UPER, es fa servir el hex com a clau: el mateix hex ja vist
+# descodificat dóna les mateixes capacitats. (Dos mòbils del mateix model i versió poden donar el
+# mateix hex: serveix per saber què sap fer, no per saber quin mòbil és.)
+# Es desen a /var/lib/agent5g/ue_caps/: index.json (últimes CAPS_MAX connexions + resum de cada
+# contingut diferent) i <clau>.json (JSON complet). Aquí no hi ha IMSI: l'associació amb el mòbil la
+# fa el panell, com amb les mètriques (índex del CU + RNTI -> NGAP -> AMF).
+RE_CAPS = re.compile(r'\[(?:RRC|CU-CP)\s*\].*?\bue=(\d+) c-rnti=(0x[0-9a-fA-F]+): UE Capabilities:\s*$')
+RE_CAPS_HEX = re.compile(r'^\s*"ue-CapabilityRAT-Container":\s*"([0-9a-fA-F]+)"')
+RE_CAPS_RAT = re.compile(r'^\s*"rat-Type":\s*"([\w-]+)"')
+RE_TS_LOG = re.compile(r'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
+CAPS_MAX = 40            # connexions que es recorden
+CAPS_CONTINGUTS = 100    # continguts diferents (JSON complets) que es guarden
+CAPS_JSON_MAX = 4 << 20
+CAPS = {'entrades': None, 'desc': None, 'error': None}
+CAPES = {'oneLayer': 1, 'twoLayers': 2, 'fourLayers': 4, 'eightLayers': 8}
+MODS = ('bpsk-halfpi', 'bpsk', 'qpsk', 'qam16', 'qam64', 'qam256', 'qam1024')
+SCS_KHZ = {'kHz15': 15, 'kHz30': 30, 'kHz60': 60, 'kHz120': 120, 'kHz240': 240}
+
+
+def _sha(txt):
+    return __import__('hashlib').sha1(txt.encode()).hexdigest()[:12]
+
+
+def _caps_dir():
+    return os.path.join(os.path.dirname(CFG['audit_log']) or '/var/lib/agent5g', 'ue_caps')
+
+
+def _caps_carrega():
+    if CAPS['entrades'] is None:
+        try:
+            with open(os.path.join(_caps_dir(), 'index.json')) as f:
+                d = json.load(f)
+            CAPS['entrades'] = [e for e in d.get('entrades', []) if isinstance(e, dict) and e.get('id')]
+            CAPS['desc'] = {k: v for k, v in (d.get('descodificades') or {}).items() if isinstance(v, dict)}
+        except (OSError, ValueError, AttributeError):
+            CAPS['entrades'], CAPS['desc'] = [], {}
+    return CAPS['entrades']
+
+
+def _caps_desa():
+    d = _caps_dir()
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    desc = CAPS['desc']
+    if len(desc) > CAPS_CONTINGUTS:                   # fora els continguts més vells
+        for k in sorted(desc, key=lambda k: desc[k].get('vist') or '')[:len(desc) - CAPS_CONTINGUTS]:
+            del desc[k]
+    tmp = os.path.join(d, 'index.json.tmp')
+    with open(tmp, 'w') as f:
+        json.dump({'entrades': CAPS['entrades'], 'descodificades': desc}, f, ensure_ascii=False)
+    os.replace(tmp, os.path.join(d, 'index.json'))
+    for n in os.listdir(d):
+        if n.endswith('.json') and n != 'index.json' and n[:-5] not in desc:
+            try:
+                os.unlink(os.path.join(d, n))
+            except OSError:
+                pass
+
+
+def _tots(o, clau):
+    """Tots els valors de 'clau' a qualsevol nivell (les extensions de cada release queden niades)."""
+    pila = [o]
+    while pila:
+        x = pila.pop()
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k == clau:
+                    yield v
+                if isinstance(v, (dict, list)):
+                    pila.append(v)
+        elif isinstance(x, list):
+            pila.extend(x)
+
+
+def _te(o, clau):
+    return next(_tots(o, clau), None) is not None
+
+
+def _mhz(v):
+    """{"fr1": "mhz100"} -> 100"""
+    if isinstance(v, dict):
+        v = next(iter(v.values()), None)
+    m = re.match(r'mhz(\d+)', str(v or ''))
+    return int(m.group(1)) if m else None
+
+
+def _max_mod(vals):
+    vals = [v for v in vals if v in MODS]
+    return max(vals, key=MODS.index) if vals else None
+
+
+def _per_cc(fs_dl, fs_ul):
+    """Resum d'una llista de FeatureSetDownlinkPerCC / UplinkPerCC."""
+    r = {}
+    if fs_dl:
+        r['capes_dl'] = max(CAPES.get(x.get('maxNumberMIMO-LayersPDSCH'), 1) for x in fs_dl)
+        r['mod_dl'] = _max_mod([x.get('supportedModulationOrderDL') for x in fs_dl])
+        r['ample_dl_mhz'] = max([_mhz(x.get('supportedBandwidthDL')) or 0 for x in fs_dl]) or None
+        r['scs_khz'] = sorted({SCS_KHZ[x['supportedSubcarrierSpacingDL']] for x in fs_dl
+                               if x.get('supportedSubcarrierSpacingDL') in SCS_KHZ})
+    if fs_ul:
+        r['capes_ul'] = max(max([CAPES.get(v, 1) for v in _tots(x, 'maxNumberMIMO-LayersCB-PUSCH')]
+                                + [CAPES.get(v, 1) for v in _tots(x, 'maxNumberMIMO-LayersNonCB-PUSCH')] + [1])
+                            for x in fs_ul)
+        r['mod_ul'] = _max_mod([x.get('supportedModulationOrderUL') for x in fs_ul])
+        r['ample_ul_mhz'] = max([_mhz(x.get('supportedBandwidthUL')) or 0 for x in fs_ul]) or None
+    return {k: v for k, v in r.items() if v not in (None, [])}
+
+
+def _per_banda(j):
+    """Capes, modulació i ample per banda, tret de les combinacions d'una sola banda
+    (bandCombination -> featureSetCombination -> featureSetsDownlink/Uplink -> ...PerCC)."""
+    fs = j.get('featureSets') or {}
+    dl, ul = fs.get('featureSetsDownlink') or [], fs.get('featureSetsUplink') or []
+    dl_cc, ul_cc = fs.get('featureSetsDownlinkPerCC') or [], fs.get('featureSetsUplinkPerCC') or []
+    combs = j.get('featureSetCombinations') or []
+    rf = j.get('rf-Parameters') or {}
+    per = {}
+
+    def cc(llista, cc_list, idx, camp):
+        if not isinstance(idx, int) or not 1 <= idx <= len(llista):
+            return []
+        ids = llista[idx - 1].get(camp) or []
+        return [cc_list[i - 1] for i in ids if isinstance(i, int) and 1 <= i <= len(cc_list)]
+
+    for bc in rf.get('supportedBandCombinationList') or []:
+        bl = bc.get('bandList') or []
+        k = bc.get('featureSetCombination')
+        if len(bl) != 1 or not isinstance(k, int) or not 0 <= k < len(combs):
+            continue
+        banda = ((bl[0] or {}).get('nr') or {}).get('bandNR')
+        if banda is None or not combs[k]:
+            continue
+        fdl, ful = [], []
+        for alt in combs[k][0] or []:
+            nr = (alt or {}).get('nr') or {}
+            fdl += cc(dl, dl_cc, nr.get('downlinkSetNR'), 'featureSetListPerDownlinkCC')
+            ful += cc(ul, ul_cc, nr.get('uplinkSetNR'), 'featureSetListPerUplinkCC')
+        r = _per_cc(fdl, ful)
+        ant = per.setdefault(banda, {})
+        for c, v in r.items():                         # diverses combinacions: el màxim
+            if isinstance(v, list):
+                ant[c] = sorted(set(ant.get(c, [])) | set(v))
+            elif c.startswith('mod_'):
+                ant[c] = _max_mod([ant.get(c), v])
+            else:
+                ant[c] = max(ant.get(c) or 0, v)
+    return per
+
+
+# Classe d'ample de banda de CA (TS 38.101-1, taula 5.5A-1): quantes portadores per banda
+CA_CLASSE = {'a': 1, 'b': 2, 'c': 2, 'd': 3, 'e': 4, 'f': 2, 'g': 3, 'h': 4, 'i': 5, 'j': 6, 'k': 7, 'l': 8}
+
+
+def _ca_bandes(c):
+    return [(b.get('nr') or {}) for b in c.get('bandList') or [] if isinstance(b, dict) and b.get('nr')]
+
+
+def _ca_portadores(c):
+    return sum(CA_CLASSE.get(str(b.get('ca-BandwidthClassDL-NR') or 'a').lower(), 1) for b in _ca_bandes(c)) or 1
+
+
+def _ca_txt(c):
+    """'n78C' (2 portadores contigües), 'n78A+n78A' (2 separades)..."""
+    return '+'.join(f"n{b.get('bandNR')}{str(b.get('ca-BandwidthClassDL-NR') or 'a').upper()}" for b in _ca_bandes(c))
+
+
+def resum_caps(j):
+    """Resum llegible del UE-NR-Capability (el JSON d'ocudu, amb els noms de l'ASN.1)."""
+    if not isinstance(j, dict):
+        return {}
+    rf = j.get('rf-Parameters') or {}
+    qam256_dl = _te(j, 'pdsch-256QAM-FR1')
+    per_banda = {}
+    try:
+        per_banda = _per_banda(j)
+    except (AttributeError, TypeError, ValueError, IndexError):
+        pass
+    bandes = []
+    for b in rf.get('supportedBandListNR') or []:
+        if not isinstance(b, dict) or b.get('bandNR') is None:
+            continue
+        x = {'banda': b['bandNR'],
+             'potencia': next((v for v in _tots(b, 'ue-PowerClass') if isinstance(v, str)), 'pc3'),
+             'qam256_ul': 'pusch-256QAM' in b,
+             'qam1024_dl': _te(b, 'pdsch-1024QAM-FR1-r17'),
+             'qam1024_dl_2mimo': _te(b, 'pdsch-1024QAM-2MIMO-FR1-r17')}
+        x.update(per_banda.get(b['bandNR'], {}))
+        bandes.append(x)
+    fs = j.get('featureSets') or {}
+    glob = _per_cc(fs.get('featureSetsDownlinkPerCC') or [], fs.get('featureSetsUplinkPerCC') or [])
+    qam1024 = any(b['qam1024_dl'] or b['qam1024_dl_2mimo'] for b in bandes)
+    mod_dl = _max_mod([glob.get('mod_dl'), 'qam256' if qam256_dl else 'qam64', 'qam1024' if qam1024 else None])
+    mod_ul = _max_mod([glob.get('mod_ul'), 'qam256' if any(b['qam256_ul'] for b in bandes) else 'qam64'])
+    combs = [c for c in rf.get('supportedBandCombinationList') or [] if isinstance(c, dict)]
+    lte = next((v for v in _tots(j, 'supportedBandListEUTRA') if isinstance(v, list)), [])
+    r = {'release': j.get('accessStratumRelease'), 'bandes': bandes, 'qam256_dl': qam256_dl,
+         'qam1024_dl': qam1024, 'mod_dl': mod_dl, 'mod_ul': mod_ul,
+         'capes_dl': glob.get('capes_dl'), 'capes_ul': glob.get('capes_ul'),
+         'ample_dl_mhz': glob.get('ample_dl_mhz'), 'ample_ul_mhz': glob.get('ample_ul_mhz'),
+         'scs_khz': glob.get('scs_khz') or [],
+         'combinacions': len(combs), 'ca_portadores_dl': max([_ca_portadores(c) for c in combs] or [1]),
+         'combinacions_txt': [_ca_txt(c) for c in combs][:20],
+         'vonr': _te(j, 'voiceOverNR'), 'inactiu': _te(j, 'inactiveState'), 'redcap': _te(j, 'supportOfRedCap-r17'),
+         'bandes_lte': [x for x in lte if isinstance(x, int)][:64]}
+    return r
+
+
+
+def _caps_entrada(st, idx, rnti, ts, clau, font, mida_hex):
+    ents = _caps_carrega()
+    eid = _sha(f'{ts}|{idx}|{rnti}|{clau}')
+    if any(e['id'] == eid for e in ents):           # ja llegida (agent reiniciat: torna a llegir la cua del log)
+        return
+    ids = st['ids'].get(idx, {}) if st['idx'].get(idx) == rnti else {}
+    dsc = CAPS['desc'].get(clau)
+    if dsc is not None and ts and ts > (dsc.get('vist') or ''):
+        dsc['vist'] = ts
+    ents.append({'id': eid, 'ts': ts, 'rnti': f'0x{rnti:04x}', 'cu_ue': idx, 'font': font,
+                 'ran_ue_ngap_id': ids.get('ran_ue_ngap_id'), 'amf_ue_ngap_id': ids.get('amf_ue_ngap_id'),
+                 'empremta': clau, 'mida_hex': mida_hex})
+    del ents[:-CAPS_MAX]
+    try:
+        _caps_desa()
+    except OSError as ex:
+        CAPS['error'] = f'no puc desar les capacitats: {ex}'[:300]
+
+
+def _caps_nova(cb, st):
+    """Bloc «UE Capabilities:» amb el JSON descodificat (el mòbil les acaba d'enviar)."""
+    txt = '\n'.join(cb['linies'])
+    try:
+        j = json.loads(txt)
+    except ValueError as e:
+        CAPS['error'] = f'JSON de capacitats il·legible ({cb["ts"] or "?"}, RNTI 0x{cb["rnti"]:04x}): {e}'[:300]
+        return
+    if not isinstance(j, dict) or not ('rf-Parameters' in j or 'accessStratumRelease' in j):
+        return
+    _caps_carrega()
+    hx = st['hex'].get((cb['idx'], cb['rnti']))
+    canon = json.dumps(j, sort_keys=True, separators=(',', ':'))
+    clau = _sha(hx.lower()) if hx else _sha(canon)
+    if clau not in CAPS['desc']:
+        try:
+            os.makedirs(_caps_dir(), mode=0o700, exist_ok=True)
+            with open(os.path.join(_caps_dir(), clau + '.json'), 'w') as f:
+                f.write(canon)
+        except OSError as ex:
+            CAPS['error'] = f'no puc desar les capacitats: {ex}'[:300]
+            return
+        CAPS['desc'][clau] = {'resum': resum_caps(j), 'vist': cb['ts'] or '', 'mida': len(canon)}
+    _caps_entrada(st, cb['idx'], cb['rnti'], cb['ts'], clau, 'mòbil', len(hx) // 2 if hx else None)
+
+
+def _caps_linia(st, l):
+    """Part del 'tail -f' del log del gNB. True si la línia ja s'ha fet servir aquí."""
+    cb = st.get('caps')
+    if cb is not None:
+        if l.rstrip() == '}':
+            cb['linies'].append('}')
+            st['caps'] = None
+            _caps_nova(cb, st)
+            return True
+        if RE_TS_LOG.match(l) or cb['mida'] > CAPS_JSON_MAX:
+            if not cb['linies']:                      # «UE Capabilities:» buit: ara ve el hex de l'AMF
+                st['caps_buit'], st['caps_ts'] = (cb['idx'], cb['rnti']), cb['ts']
+            st['caps'] = None
+        else:
+            if l.strip():
+                cb['linies'].append(l)
+                cb['mida'] += len(l)
+            return True
+    ts = RE_TS_LOG.match(l)
+    if ts:                                            # línia de log nova: de quin UE són les que segueixen
+        m = RE_RNTI.search(l)
+        st['bloc_ue'] = (int(m.group(1)), int(m.group(2), 16)) if m else None
+        st['rat'] = None
+        m = RE_CAPS.search(l)
+        if m:
+            st['caps'] = {'idx': int(m.group(1)), 'rnti': int(m.group(2), 16), 'ts': ts.group(1),
+                          'linies': [], 'mida': 0}
+        return False
+    m = RE_CAPS_RAT.match(l)
+    if m:
+        st['rat'] = m.group(1)
+        return True
+    m = RE_CAPS_HEX.match(l)
+    if m and st.get('rat') == 'nr' and st.get('bloc_ue'):
+        ue, hx = st['bloc_ue'], m.group(1)
+        st['hex'][ue] = hx
+        if len(st['hex']) > 500:
+            st['hex'].pop(next(iter(st['hex'])))
+        if st.get('caps_buit') == ue:                 # connexió amb les capacitats que guardava l'AMF
+            st['caps_buit'] = None
+            _caps_carrega()
+            _caps_entrada(st, ue[0], ue[1], st.get('caps_ts') or None, _sha(hx.lower()), 'AMF', len(hx) // 2)
+        return True
+    return False
+
+
+def _caps_completa(st):
+    """Identificadors NGAP que encara no es coneixien quan va arribar el bloc."""
+    canvi = False
+    for e in _caps_carrega():
+        if e.get('amf_ue_ngap_id') is None and st['idx'].get(e['cu_ue']) == int(e['rnti'], 16):
+            ids = st['ids'].get(e['cu_ue'], {})
+            if ids.get('amf_ue_ngap_id') is not None:
+                e.update(ran_ue_ngap_id=ids.get('ran_ue_ngap_id'), amf_ue_ngap_id=ids['amf_ue_ngap_id'])
+                canvi = True
+    if canvi:
+        try:
+            _caps_desa()
+        except OSError:
+            pass
+
+
+def _caps_amb_resum(e):
+    d = CAPS['desc'].get(e['empremta']) or {}
+    return dict(e, resum=d.get('resum'))
+
+
+def _caps_de(rnti, cu_ue):
+    """L'última entrada de capacitats d'aquesta connexió (mateix RNTI i índex del CU)."""
+    for e in reversed(_caps_carrega()):
+        if e['rnti'] == rnti and e['cu_ue'] == cu_ue:
+            return _caps_amb_resum(e)
+    return None
+
+
+def _banda_cella():
+    try:
+        return int(read_env().get('BAND') or 0) or None
+    except (ValueError, OSError, KeyError):
+        return None
+
+
+def ue_caps(empremta=None):
+    cfg = _radio_cfg()
+    if not cfg:
+        raise LookupError
+    with RADIO_LOCK:
+        err_log = _radio_log(cfg)
+        _caps_completa(RADIO['log'])
+        ents = [_caps_amb_resum(e) for e in _caps_carrega()]
+    if empremta:
+        if not re.fullmatch(r'[0-9a-f]{12}', empremta) or empremta not in CAPS['desc']:
+            raise KeyError(empremta)
+        with open(os.path.join(_caps_dir(), empremta + '.json')) as f:
+            return {'empremta': empremta, 'json': json.load(f)}
+    return {'ts': now(), 'entrades': ents[::-1], 'banda_cella': _banda_cella(), 'error': CAPS['error'],
+            'log': err_log or 'ok'}
 
 # ---------------------------------------------------------------- audit
 def audit(client, user, action, detail, ok=True):
@@ -4944,6 +5323,13 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, uer_estat())
                 except LookupError:
                     self.send_json(404, {'error': 'UERANSIM només es pot fer servir al core'})
+            elif url.path == '/ue_caps':
+                try:
+                    self.send_json(200, ue_caps((qs.get('empremta') or [None])[0]))
+                except LookupError:
+                    self.send_json(404, {'error': 'aquest equip no té gNB'})
+                except (KeyError, OSError, ValueError):
+                    self.send_json(404, {'error': 'aquestes capacitats ja no hi són'})
             elif url.path == '/radio_ues':
                 try:
                     self.send_json(200, radio_ues())
