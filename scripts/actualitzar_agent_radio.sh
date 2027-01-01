@@ -9,10 +9,14 @@ PYTHONDONTWRITEBYTECODE=1 python3 -c "import ast,sys; ast.parse(open(sys.argv[1]
 TS=$(date +%Y%m%d-%H%M%S)
 cp -a /opt/agent5g/agent5g.py "/opt/agent5g/agent5g.py.bak-$TS"
 install -m 755 -o root -g root "$SRC/agent/agent5g.py" /opt/agent5g/agent5g.py
+# Menú de terminal (sudo agent5g): els PCs de ràdio instal·lats abans del 26/11 no el tenien
+install -m 755 "$SRC/scripts/agent5g_menu.sh" /opt/agent5g/.agent5g_menu.nou
+mv -f /opt/agent5g/.agent5g_menu.nou /opt/agent5g/agent5g_menu.sh
+ln -sf /opt/agent5g/agent5g_menu.sh /usr/local/sbin/agent5g
 systemctl restart agent5g
 sleep 2
 if systemctl is-active -q agent5g; then
-  echo ">> Fet. Agent de la ràdio actualitzat (còpia: /opt/agent5g/agent5g.py.bak-$TS)."
+  echo ">> Fet. Agent de la ràdio actualitzat (còpia: /opt/agent5g/agent5g.py.bak-$TS). Menú: sudo agent5g"
   grep -rqs 'ReadWritePaths=' /etc/systemd/system/agent5g.service.d/ \
     || echo ">> ALERTA: el servei no té ReadWritePaths a la carpeta del projecte: no podrà desar el .env ni el compose."
 else
