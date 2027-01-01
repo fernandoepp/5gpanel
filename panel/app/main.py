@@ -1071,6 +1071,32 @@ async def ues_radio(t: str, s=Depends(admin_read)):
     return res
 
 
+async def _caps_de(t, user):
+    try:
+        d = await agent(t, 'GET', '/ue_caps', user, timeout=10.0)
+        d['avis'] = d.pop('error', None)          # 'error' queda per quan l'agent no respon
+        return {'desti': t, 'titol': titol(t), **d}
+    except HTTPException as e:
+        err = 'agent sense /ue_caps (actualitza l\'agent de la ràdio)' if e.status_code == 404 else str(e.detail)
+        return {'desti': t, 'titol': titol(t), 'error': err, 'entrades': []}
+
+
+@app.get('/api/capacitats')
+async def capacitats(s=Depends(admin_read)):
+    """Capacitats que ha declarat cada mòbil a cada gNB (UE Capability Information), les últimes
+    connexions de cada ràdio. Sense IMSI: el navegador les associa amb les mètriques de cada mòbil."""
+    radios = [o for o in targets() if rol(o) == 'radio']
+    return {'radios': await asyncio.gather(*(_caps_de(o, s['user']) for o in radios))}
+
+
+@app.get('/api/capacitats/{r}/{empremta}')
+async def capacitats_json(r: str, empremta: str, s=Depends(admin_read)):
+    """JSON complet (UE-NR-Capability tal com el descodifica el gNB)."""
+    if r not in targets() or rol(r) != 'radio' or not re.fullmatch(r'[0-9a-f]{12}', empremta):
+        raise HTTPException(404, 'no trobat')
+    return await agent(r, 'GET', '/ue_caps', s['user'], params={'empremta': empremta}, timeout=15.0)
+
+
 async def _radio_info(t, user):
     try:
         vals, _ = await env_values(t, user)

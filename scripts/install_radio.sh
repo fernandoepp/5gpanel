@@ -274,8 +274,10 @@ configs:
         # warning: lo normal. Para depurar, subir UNA capa (p. ej. phy_level: info) un rato:
         # en debug/info todas las capas escriben varios GB por hora.
         all_level: warning
-        # RRC y NGAP en info: el panel lee qué RNTI tiene cada móvil (métricas por móvil)
-        rrc_level: info
+        # RRC en debug y NGAP en info: el panel lee qué RNTI tiene cada móvil (métricas por móvil)
+        # y, solo con debug, las capacidades que declara cada móvil (UE Capability Information).
+        # Solo escribe al conectarse un móvil: pocos MB por día.
+        rrc_level: debug
         ngap_level: info
       pcap:
         mac_enable: false
