@@ -497,3 +497,6 @@ pre.caps-json { max-block-size: 50vh; overflow: auto; font-family: var(--mono); 
 #ue-caps-llista { margin-block-start: var(--esp-6); }
 #ue-caps-llista td { white-space: nowrap; }
 .voip-conts li { display: flex; align-items: center; justify-content: space-between; gap: var(--esp-2); }
+.voip-caiguda { margin-block-start: var(--esp-3); max-inline-size: 75ch; }
+.voip-caiguda h3 { margin: 0; font-size: 1rem; }
+.voip-caiguda p { margin-block: var(--esp-1); }

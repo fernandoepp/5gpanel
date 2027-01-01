@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v27';
+const VERSIO = 'v28';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -1653,9 +1653,23 @@ function pintaVoipDep(t) {
         carregaVoipDep(t);
       } }, corre ? 'Atura' : 'Arrenca');
   };
+  // Contenidors que el vigilant ha hagut d'arrencar més d'una vegada: es cauen en arrencar.
+  const rei = ((d.vigilant || {}).reintents) || {};
+  const caiguda = (c, st) => {
+    const r = rei[c];
+    if (!r || st === 'running' || aturats.includes(c) || (r.n || 0) < 2) return null;
+    const proper = r.proper ? new Date(r.proper * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '';
+    const pv = r.pista;
+    return el('div', { class: 'voip-caiguda' }, el('h3', {}, NOMS_IMS[c] || c),
+      el('p', { class: 'error' }, `Es cau en arrencar (${r.n} intents). Proper intent automàtic: ${proper}.`),
+      pv ? el('p', {}, `La base de dades de ${NOMS_IMS[c] || c} és d'una versió anterior de Kamailio: la taula ${pv.taula} és la versió ${pv.te} i la imatge actual espera la ${pv.espera}.`) : null,
+      pv ? el('p', {}, 'Passa quan es reconstrueix la imatge de Kamailio amb una base creada abans: el contenidor només crea les taules si la base no existeix. Cal actualitzar aquesta taula o tornar a crear la base (fes-ne una còpia abans).') : null,
+      r.motiu ? el('pre', { class: 'consola curta' }, r.motiu) : null);
+  };
   const conts = el('ul', { class: 'llista-estats voip-conts' }, Object.entries(d.contenidors || {}).map(([c, st]) =>
     el('li', {}, punt(st === 'running' ? 'ok' : st === 'absent' ? '' : aturats.includes(c) ? '' : 'error', NOMS_IMS[c] || c,
       aturats.includes(c) ? `${st} (aturat a mà)` : st), boto(c, st))));
+  const caigudes = Object.entries(d.contenidors || {}).map(([c, st]) => caiguda(c, st)).filter(Boolean);
   const log = (f.log || []).length ? el('pre', { class: 'consola curta' }, f.log.join('\n')) : null;
   if (log) setTimeout(() => (log.scrollTop = log.scrollHeight), 0);
   let avis = null;
@@ -1672,7 +1686,7 @@ function pintaVoipDep(t) {
     el('div', { class: 'cap-card' }, el('h2', {}, 'Servei de telefonia (VoIP / IMS)'),
       el('label', { class: 'interruptor' }, chk, estatTxt)),
     avis, msg ? el('p', { class: 'error' }, msg) : null,
-    conts,
+    conts, ...caigudes,
     admin && d.activa && !f.en_curs ? el('div', { class: 'fila' }, el('button', { type: 'button',
       title: 'Torna a baixar la darrera versió de Supreeth, sobreescriu els fitxers IMS i recrea els contenidors',
       onclick: () => activa('activa') }, 'Torna a baixar de Supreeth i aplica')) : null,
