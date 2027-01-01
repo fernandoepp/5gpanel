@@ -3363,6 +3363,30 @@
 "Carregant…": [
 "Cargando…",
 "Loading…"
+],
+"Activat (amb contenidors aturats)": [
+"Activado (con contenedores parados)",
+"Enabled (with stopped containers)"
+],
+"Arrenca": [
+"Arrancar",
+"Start"
+],
+"{} (aturat a mà)": [
+"{} (parado a mano)",
+"{} (stopped by hand)"
+],
+"Atura només aquest contenidor (no es tornarà a engegar sol fins que l'arrenquis)": [
+"Para solo este contenedor (no volverá a arrancar solo hasta que lo arranques)",
+"Stop only this container (it will not start again by itself until you start it)"
+],
+"Arrenca aquest contenidor": [
+"Arranca este contenedor",
+"Start this container"
+],
+"Mentre estigui activat, l'agent l'arrenca sol cada vegada que el core està en marxa (també si el core s'ha arrencat des de la terminal o després de reiniciar); els contenidors que aturis un per un no es tornen a engegar fins que els arrenquis.": [
+"Mientras esté activado, el agente lo arranca solo cada vez que el core está en marcha (también si el core se ha arrancado desde la terminal o tras reiniciar); los contenedores que pares uno a uno no vuelven a arrancar hasta que los arranques.",
+"While enabled, the agent starts it by itself whenever the core is running (also if the core was started from the terminal or after a reboot); containers you stop one by one do not start again until you start them."
 ]
 };
   // entrades amb parts variables ({} o {0}{1}...) -> expressions regulars

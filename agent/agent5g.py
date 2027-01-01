@@ -26,6 +26,7 @@ permès. Només sap fer operacions d'una llista blanca:
                                   pla. En activar, baixa la darrera versió dels fitxers IMS del repositori
                                   de Supreeth i els sobreescriu (amb còpia), i dona d'alta la VoIP dels
                                   abonats amb número de telèfon
+  POST /voip/contenidor        -> {"nom": "pcscf", "accio": "arrenca"|"atura"}: un sol contenidor IMS
   GET  /plmn                   -> diversos PLMN: actiu? fitxers afectats
   POST /plmn                   -> {"activa": true, "valors": {"MCC_2","MNC_2"} | {"PLMN_2"}}
                                   core: amf.yaml, nrf.yaml, amf_init.sh, nrf_init.sh i .env
@@ -39,6 +40,7 @@ permès. Només sap fer operacions d'una llista blanca:
   GET  /estat5g                -> estat en viu de l'AMF i l'SMF (API JSON d'Open5GS: gNB, UEs, sessions PDU)
   GET  /radio_ues              -> mètriques de ràdio per UE del gNB (CQI, RI, MCS, velocitat...)
   GET  /ue_caps[?empremta=]    -> capacitats que declara cada mòbil al gNB (UE Capability Information)
+  GET|POST /ue_caps_imsi       -> (core) última capacitat coneguda de cada IMSI (la desa el panell)
                                   amb els identificadors NGAP de cada RNTI (log del gNB)
   GET  /audit?tail=N
   POST /terminal               -> {"accio": "obre", "contenidor"} | {"accio": "io", "id", "entrada" (base64),
@@ -1539,6 +1541,7 @@ def voip_desplegament():
             'imatges_falten': _voip_imatges(), 'font': f'github.com/{SUPREETH_REPO} ({SUPREETH_BRANCA})',
             'carpetes_falten': falten, 'contenidors': estat, 'imatges': imatges,
             'activa': len(en_marxa) == len(v['serveis']), 'parcial': 0 < len(en_marxa) < len(v['serveis']),
+            'preferencia': voip_pref(), 'vigilant': dict(VOIP_VIGILA),
             'pyhss': {k: x for k, x in info.items() if k != 'api'}, 'feina': job}
 
 
@@ -1617,6 +1620,7 @@ def _voip_feina(accio):
     ok = False
     try:
         if accio == 'activa':
+            _voip_pref_desa({'activa': True, 'aturats': []})
             _jlog(f'Activant VoIP: {", ".join(v["serveis"])}')
             # 1) sempre la darrera versió dels fitxers IMS de Supreeth, tant si el projecte ja els té com si no
             voip_porta_fitxers()
@@ -1656,6 +1660,7 @@ def _voip_feina(accio):
         else:
             if not os.path.isfile(f):
                 raise RuntimeError(f'no hi ha {v["compose_file"]}: la VoIP no s\'ha activat mai en aquest core')
+            _voip_pref_desa({'activa': False, 'aturats': []})
             _jlog(f'Aturant VoIP: {", ".join(reversed(v["serveis"]))} (les dades de MySQL es conserven)')
             rc = _run_log(base + ['stop'] + list(reversed(v['serveis'])), v['timeout'])
             ok = rc == 0
@@ -1684,6 +1689,125 @@ def voip_desplega(accio):
     threading.Thread(target=_voip_feina, args=(accio,), daemon=True).start()
     return {'accio': accio, 'inici': VOIP_JOB['inici']}
 
+
+
+# ---- VoIP sempre amb el core: preferència desada + vigilant
+# La part IMS és en un altre compose (sa-vonr-deploy.yaml): qui arrenca el core amb sa-deploy.yaml
+# (el panell, core5g.sh, un `docker compose up` a mà o un reinici) no l'arrenca. Per això, si la VoIP
+# està activada, l'agent arrenca els contenidors IMS que no corrin sempre que l'AMF estigui en marxa.
+# Els que l'usuari atura un per un des del panell queden a 'aturats' i no es tornen a engegar.
+VOIP_PREF_LOCK = threading.Lock()
+VOIP_VIGILA = {'darrer_error': 0.0, 'missatge': None, 'darrer': None}
+
+
+def _voip_pref_f():
+    return os.path.join(os.path.dirname(CFG['audit_log']) or '/var/lib/agent5g', 'voip.json')
+
+
+def _voip_estats(serveis):
+    e = {}
+    for c in serveis:
+        rc, out = run([CFG['docker_bin'], 'inspect', '--format', '{{.State.Status}}', c], timeout=15)
+        e[c] = out.strip() if rc == 0 else 'absent'
+    return e
+
+
+def voip_pref():
+    with VOIP_PREF_LOCK:
+        try:
+            with open(_voip_pref_f()) as f:
+                p = json.load(f)
+            if isinstance(p, dict):
+                p.setdefault('aturats', [])
+                return p
+        except (OSError, ValueError):
+            pass
+    # Sense fitxer (agent d'abans de la v25): activada si algun contenidor IMS ja s'havia creat
+    creats = [c for c, st in _voip_estats(voip_cfg()['serveis']).items() if st != 'absent']
+    p = {'activa': bool(creats), 'aturats': [], 'deduit': True}
+    _voip_pref_desa(p)
+    return p
+
+
+def _voip_pref_desa(p):
+    with VOIP_PREF_LOCK:
+        f = _voip_pref_f()
+        os.makedirs(os.path.dirname(f), mode=0o700, exist_ok=True)
+        with open(f + '.tmp', 'w') as h:
+            json.dump(p, h)
+        os.replace(f + '.tmp', f)
+
+
+def _voip_arrenca(serveis, motiu):
+    """compose up dels contenidors IMS indicats, sense compilar res (--no-build)."""
+    base, f = _voip_compose()
+    if not serveis or not os.path.isfile(f):
+        return 0, ''
+    rc, out = run(base + ['up', '-d', '--no-deps', '--no-build'] + serveis, timeout=600)
+    VOIP_VIGILA.update(darrer=now(), missatge=f'{motiu}: {", ".join(serveis)} -> ' + ('ok' if rc == 0 else f'error rc={rc}'))
+    print(f'agent5g: VoIP {VOIP_VIGILA["missatge"]}', flush=True)
+    return rc, out[-4000:]
+
+
+def voip_amb_el_core():
+    """Arrenca els contenidors IMS que falten si la VoIP és activada i l'AMF corre. -> (rc, sortida)"""
+    v = voip_cfg()
+    if not v['permes']:
+        return 0, ''
+    with VOIP_JOB_LOCK:
+        if VOIP_JOB['en_curs']:
+            return 0, ''
+    p = voip_pref()
+    if not p.get('activa'):
+        return 0, ''
+    rc, out = run([CFG['docker_bin'], 'inspect', '--format', '{{.State.Status}}', 'amf'], timeout=15)
+    if rc != 0 or out.strip() != 'running':
+        return 0, ''
+    est = _voip_estats(v['serveis'])
+    falten = [c for c in v['serveis'] if est[c] != 'running' and c not in p['aturats']]
+    return _voip_arrenca(falten, 'arrencada amb el core')
+
+
+def voip_vigila():
+    """Fil de fons del core: cada 30 s (després d'un error, cada 5 minuts)."""
+    time.sleep(20)
+    while True:
+        try:
+            if time.time() - VOIP_VIGILA['darrer_error'] > 300:
+                rc, _ = voip_amb_el_core()
+                if rc != 0:
+                    VOIP_VIGILA['darrer_error'] = time.time()
+        except Exception as e:  # noqa: BLE001  (el fil no s'ha d'aturar mai)
+            VOIP_VIGILA['missatge'] = f'error: {type(e).__name__}'
+            VOIP_VIGILA['darrer_error'] = time.time()
+        time.sleep(30)
+
+
+def voip_contenidor(nom, accio):
+    """Atura o arrenca un sol contenidor IMS (botons del panell)."""
+    v = voip_cfg()
+    if not v['permes']:
+        raise LookupError
+    if nom not in v['serveis'] or accio not in ('arrenca', 'atura'):
+        raise ValueError('contenidor o acció invàlids')
+    with VOIP_JOB_LOCK:
+        if VOIP_JOB['en_curs']:
+            raise ValueError('Ja hi ha una operació VoIP en curs')
+    p = voip_pref()
+    base, f = _voip_compose()
+    if not os.path.isfile(f):
+        raise ValueError(f'no hi ha {v["compose_file"]}: activa primer la VoIP')
+    if accio == 'atura':
+        rc, out = run(base + ['stop', nom], timeout=120)
+        if rc == 0 and nom not in p['aturats']:
+            p['aturats'].append(nom)
+    else:
+        rc, out = _voip_arrenca([nom], 'arrencat des del panell')
+        if rc == 0:
+            p['aturats'] = [c for c in p['aturats'] if c != nom]
+    if rc == 0:
+        _voip_pref_desa(p)
+    return {'ok': rc == 0, 'rc': rc, 'output': out[-4000:], 'aturats': p['aturats']}
 
 # ---------------------------------------------------------------- streaming (vídeo en directe)
 # Un servidor MediaMTX (contenidor a part, no toca el compose del core) al costat del UPF:
@@ -2971,7 +3095,19 @@ def project_action(accio):
     if accio not in CFG['project_actions']:
         raise ValueError('acció no permesa')
     extra = {'up': ['up', '-d'], 'stop': ['stop'], 'down': ['down']}[accio]
+    v = voip_cfg()
+    if accio != 'up' and v['permes'] and voip_pref().get('activa'):   # la part IMS també s'atura
+        base, f = _voip_compose()
+        if os.path.isfile(f):
+            run(base + ['stop'] + list(reversed(v['serveis'])), timeout=CFG['apply_timeout'])
     rc, out = run(compose_base() + extra, timeout=CFG['apply_timeout'])
+    if accio == 'up' and rc == 0:                 # i s'arrenca amb el core (si la VoIP és activada)
+        try:
+            rc2, out2 = voip_amb_el_core()
+            if out2:
+                out += '\n--- VoIP (IMS) ---\n' + out2
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            out += f'\n--- VoIP (IMS): {e}'
     return rc, out[-8000:]
 
 
@@ -4132,6 +4268,55 @@ def ue_caps(empremta=None):
             return {'empremta': empremta, 'json': json.load(f)}
     return {'ts': now(), 'entrades': ents[::-1], 'banda_cella': _banda_cella(), 'error': CAPS['error'],
             'log': err_log or 'ok'}
+
+
+# ---- (core) última capacitat coneguda de cada mòbil, per IMSI
+# El gNB no sap l'IMSI; el panell l'associa mentre el mòbil té connexió de ràdio i la desa aquí (al
+# core, que ja té els IMSI) perquè la fitxa la mostri també quan el mòbil és en repòs.
+CAPS_IMSI_LOCK = threading.Lock()
+CAPS_IMSI_MAX = 300
+
+
+def _caps_imsi_f():
+    return os.path.join(os.path.dirname(CFG['audit_log']) or '/var/lib/agent5g', 'ue_caps_imsi.json')
+
+
+def caps_imsi():
+    if CFG.get('role') != 'core':
+        raise LookupError
+    with CAPS_IMSI_LOCK:
+        try:
+            with open(_caps_imsi_f()) as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+
+def caps_imsi_desa(nous):
+    """nous: {imsi: {empremta, ts, font, resum, desti, radio, banda_cella}}"""
+    if CFG.get('role') != 'core':
+        raise LookupError
+    if not isinstance(nous, dict):
+        raise ValueError('format invàlid')
+    d = caps_imsi()
+    for imsi, c in nous.items():
+        if not re.fullmatch(r'\d{5,15}', str(imsi)) or not isinstance(c, dict) \
+                or not re.fullmatch(r'[0-9a-f]{12}', str(c.get('empremta') or '')):
+            raise ValueError(f'entrada invàlida: {str(imsi)[:20]}')
+        if len(json.dumps(c)) > 64 << 10:
+            raise ValueError('entrada massa gran')
+        d[str(imsi)] = {k: c.get(k) for k in ('empremta', 'ts', 'font', 'resum', 'desti', 'radio', 'banda_cella')}
+    if len(d) > CAPS_IMSI_MAX:
+        for k in sorted(d, key=lambda k: d[k].get('ts') or '')[:len(d) - CAPS_IMSI_MAX]:
+            del d[k]
+    with CAPS_IMSI_LOCK:
+        f = _caps_imsi_f()
+        with open(f + '.tmp', 'w') as h:
+            json.dump(d, h, ensure_ascii=False)
+        os.chmod(f + '.tmp', 0o600)
+        os.replace(f + '.tmp', f)
+    return {'ok': True, 'n': len(d)}
 
 # ---------------------------------------------------------------- audit
 def audit(client, user, action, detail, ok=True):
@@ -5323,6 +5508,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, uer_estat())
                 except LookupError:
                     self.send_json(404, {'error': 'UERANSIM només es pot fer servir al core'})
+            elif url.path == '/ue_caps_imsi':
+                try:
+                    self.send_json(200, caps_imsi())
+                except LookupError:
+                    self.send_json(404, {'error': 'només al core'})
             elif url.path == '/ue_caps':
                 try:
                     self.send_json(200, ue_caps((qs.get('empremta') or [None])[0]))
@@ -5438,6 +5628,19 @@ class Handler(BaseHTTPRequestHandler):
                     rc, out = project_action(data.get('accio'))
                     audit(cn, user, 'project', {'accio': data['accio'], 'rc': rc}, ok=rc == 0)
                     self.send_json(200, {'ok': rc == 0, 'rc': rc, 'output': out})
+                elif path == '/ue_caps_imsi':
+                    try:
+                        self.send_json(200, caps_imsi_desa(data.get('caps')))
+                    except LookupError:
+                        self.send_json(404, {'error': 'només al core'})
+                elif path == '/voip/contenidor':
+                    try:
+                        r = voip_contenidor(str(data.get('nom') or ''), data.get('accio'))
+                    except LookupError:
+                        self.send_json(404, {'error': 'VoIP no permesa en aquest equip'})
+                    else:
+                        audit(cn, user, f'voip-contenidor-{data.get("accio")}', {'nom': data.get('nom'), 'rc': r['rc']}, ok=r['ok'])
+                        self.send_json(200, r)
                 elif path == '/voip/desplegament':
                     try:
                         r = voip_desplega(data.get('accio'))
@@ -5874,6 +6077,7 @@ def main():
     threading.Thread(target=_term_neteja, daemon=True).start()
     if CFG.get('role') == 'core':
         threading.Thread(target=tel_web_arrenca, daemon=True).start()
+        threading.Thread(target=voip_vigila, daemon=True).start()
     if CFG.get('core'):                       # ràdio: truca al core
         enllac_radio()
     if not CFG['listen']:                     # no escolta cap port: només l'enllaç

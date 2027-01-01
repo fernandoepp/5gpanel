@@ -749,6 +749,15 @@ async def post_voipdeploy(t: str, request: Request, s=Depends(admin)):
     return await agent(t, 'POST', '/voip/desplegament', s['user'], json={'accio': body['accio']})
 
 
+@app.post('/api/voipdeploy/{t}/contenidor')
+async def post_voip_contenidor(t: str, request: Request, s=Depends(admin)):
+    body = await request.json()
+    if body.get('accio') not in ('arrenca', 'atura') or not re.fullmatch(r'[a-z0-9_-]{1,32}', str(body.get('nom') or '')):
+        raise HTTPException(400, 'acció o contenidor invàlids')
+    return await agent(t, 'POST', '/voip/contenidor', s['user'], timeout=150.0,
+                       json={'nom': body['nom'], 'accio': body['accio']})
+
+
 @app.get('/api/backups/{t}')
 async def backups(t: str, s=Depends(current_user)):
     return await agent(t, 'GET', '/env/backups', s['user'])
@@ -1057,6 +1066,30 @@ async def _radio_ues_de(t, user):
         return {'desti': t, 'titol': titol(t), 'error': err}
 
 
+async def _caps_imsi(t, user, per_imsi):
+    """Última capacitat coneguda de cada IMSI, desada a l'agent del core: la fitxa la mostra també
+    quan el mòbil és en repòs. S'hi desa la de cada mòbil que ara té connexió de ràdio (si ha canviat)."""
+    try:
+        desat = await agent(t, 'GET', '/ue_caps_imsi', user, timeout=8.0)
+    except HTTPException:
+        return {}
+    nous = {}
+    for imsi, m in (per_imsi or {}).items():
+        c = m.get('caps')
+        if not c or not c.get('resum') or not str(imsi).isdigit():
+            continue
+        if (desat.get(imsi) or {}).get('empremta') != c.get('empremta') or (desat.get(imsi) or {}).get('ts') != c.get('ts'):
+            nous[imsi] = {'empremta': c['empremta'], 'ts': c.get('ts'), 'font': c.get('font'), 'resum': c['resum'],
+                          'desti': m.get('desti'), 'radio': m.get('radio'), 'banda_cella': m.get('banda_cella')}
+    if nous:
+        try:
+            await agent(t, 'POST', '/ue_caps_imsi', user, timeout=8.0, json={'caps': nous})
+        except HTTPException:
+            pass
+        desat.update(nous)
+    return desat
+
+
 @app.get('/api/ues/{t}/radio')
 async def ues_radio(t: str, s=Depends(admin_read)):
     """Mètriques de ràdio de cada mòbil (CQI, RI, MCS, velocitat...). Es demana després de pintar
@@ -1066,6 +1099,7 @@ async def ues_radio(t: str, s=Depends(admin_read)):
     res = associa(viu, await asyncio.gather(*(_radio_ues_de(o, s['user']) for o in radios)))
     if err:
         res['fonts']['AMF'] = err
+    res['caps_imsi'] = await _caps_imsi(t, s['user'], res['per_imsi'])
     if not radios:
         res['fonts']['ràdio'] = 'cap equip de ràdio al panell'
     return res

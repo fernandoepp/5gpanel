@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v25';
+const VERSIO = 'v26';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -1128,7 +1128,12 @@ function omplirCaps(box) {
   }
   box.replaceChildren(cap, ...fitxaCapsResum(c.caps, c.banda_cella, () => obreCaps(c.caps, c.desti, box.dataset.titol, c.banda_cella)));
 }
-function desaCapsDe(per_imsi) {
+function desaCapsDe(per_imsi, desat) {
+  // primer les desades al core (última coneguda de cada mòbil, també en repòs); després les d'ara
+  for (const [imsi, c] of Object.entries(desat || {})) {
+    if (!c || !c.resum) continue;
+    CAPS_IMSI[imsi] = { caps: { ts: c.ts, font: c.font, empremta: c.empremta, resum: c.resum }, desti: c.desti, radio: c.radio, banda_cella: c.banda_cella };
+  }
   for (const [imsi, m] of Object.entries(per_imsi || {})) {
     if (!m.caps) continue;
     CAPS_IMSI[imsi] = { caps: m.caps, desti: m.desti, radio: m.radio, banda_cella: m.banda_cella };
@@ -1237,7 +1242,7 @@ async function carregaRadioUE(t) {
     if (seq !== SEQ_RADIO || t !== $('#ue-desti').value) return;
     RADIO_UE[t] = r;
     for (const [imsi, m] of Object.entries(r.per_imsi || {})) acumulaHist(imsi, m);
-    desaCapsDe(r.per_imsi);
+    desaCapsDe(r.per_imsi, r.caps_imsi);
   } catch (e) {
     if (seq !== SEQ_RADIO) return;
     RADIO_UE[t] = { per_imsi: {}, sense_mobil: [], fonts: { 'ràdio': e.message } };
@@ -1626,9 +1631,27 @@ function pintaVoipDep(t) {
     if (!await activa(chk.checked ? 'activa' : 'desactiva')) { chk.checked = !chk.checked; chk.disabled = false; }
   });
   const msg = VOIPDEP_MSG;
-  const estatTxt = f.en_curs ? (f.accio === 'activa' ? 'Activant…' : 'Aturant…') : d.activa ? 'Activat' : d.parcial ? 'Incomplet' : 'Desactivat';
-  const conts = el('ul', { class: 'llista-estats' }, Object.entries(d.contenidors || {}).map(([c, st]) =>
-    el('li', {}, punt(st === 'running' ? 'ok' : st === 'absent' ? '' : 'error', NOMS_IMS[c] || c, st))));
+
+  const aturats = ((d.preferencia || {}).aturats) || [];
+  const estatTxt = f.en_curs ? (f.accio === 'activa' ? 'Activant…' : 'Aturant…') : d.activa ? 'Activat'
+    : d.parcial ? ((d.preferencia || {}).activa && aturats.length ? 'Activat (amb contenidors aturats)' : 'Incomplet') : 'Desactivat';
+  const boto = (c, st) => {
+    if (!admin || f.en_curs || !d.compose_existeix) return null;
+    const corre = st === 'running';
+    return el('button', { type: 'button', class: 'petit', title: corre ? 'Atura només aquest contenidor (no es tornarà a engegar sol fins que l\'arrenquis)' : 'Arrenca aquest contenidor',
+      onclick: async (ev) => {
+        ev.target.disabled = true;
+        VOIPDEP_MSG = null;
+        try {
+          const r = await api('POST', `/api/voipdeploy/${t}/contenidor`, { nom: c, accio: corre ? 'atura' : 'arrenca' });
+          if (!r.ok) VOIPDEP_MSG = `${NOMS_IMS[c] || c}: ${(r.output || '').trim().split('\n').slice(-2).join(' ') || `error ${r.rc}`}`;
+        } catch (e) { VOIPDEP_MSG = e.message; }
+        carregaVoipDep(t);
+      } }, corre ? 'Atura' : 'Arrenca');
+  };
+  const conts = el('ul', { class: 'llista-estats voip-conts' }, Object.entries(d.contenidors || {}).map(([c, st]) =>
+    el('li', {}, punt(st === 'running' ? 'ok' : st === 'absent' ? '' : aturats.includes(c) ? '' : 'error', NOMS_IMS[c] || c,
+      aturats.includes(c) ? `${st} (aturat a mà)` : st), boto(c, st))));
   const log = (f.log || []).length ? el('pre', { class: 'consola curta' }, f.log.join('\n')) : null;
   if (log) setTimeout(() => (log.scrollTop = log.scrollHeight), 0);
   let avis = null;
@@ -1653,6 +1676,7 @@ function pintaVoipDep(t) {
       `Darrera operació (${f.accio === 'activa' ? 'activar' : 'aturar'}): ${f.ok ? 'correcta' : 'amb errors'} · ${local(f.fi)}`) : null,
     log ? el('details', { open: f.en_curs || f.ok === false }, el('summary', {}, 'Registre de l\'operació'), log) : null));
   info('subs', 'voip', nota(`Servei de telefonia: desplega Kamailio (P/I/S-CSCF), PyHSS, MySQL, DNS i RTPengine al costat del core 5G, sense aturar-lo. `,
+    'Mentre estigui activat, l\'agent l\'arrenca sol cada vegada que el core està en marxa (també si el core s\'ha arrencat des de la terminal o després de reiniciar); els contenidors que aturis un per un no es tornen a engegar fins que els arrenquis. ',
     `En activar-lo es baixen sempre els fitxers IMS de ${d.font || 'github.com/herlesupreeth/docker_open5gs'} i se sobreescriuen els del core (la còpia queda a /var/lib/agent5g/backups). `,
     'Tots els abonats que tenen número de telèfon queden donats d\'alta per trucar.'));
 }
