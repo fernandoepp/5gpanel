@@ -1502,13 +1502,50 @@ construir() {
 }
 
 # --- 8. imágenes --------------------------------------------------------------
+# Con panel5g, Open5GS se compila con los parches propios del proyecto (open5gs/pegats/ del
+# repositorio del panel): se copian a base/pegats_panel5g/ y base/Dockerfile los aplica justo
+# después del git checkout, antes de compilar. Nunca en las versiones de prueba ni en las prácticas.
+# En un core ya instalado: sudo compilar-open5gs (compila solo lo que cambia).
+pegats_open5gs() {
+    (( AMB_PANELL )) || return 0
+    local df="$PROJECTE/base/Dockerfile" dst="$PROJECTE/base/pegats_panel5g" tmp noms
+    [[ -f "$df" ]] || return 0
+    grep -qE 'git checkout [0-9a-f]{7,40}' "$df" || { avis "base/Dockerfile no fija el commit de Open5GS: se compila sin los parches de panel5g"; return 0; }
+    tmp="$(mktemp -d)"
+    if [[ -n "$PANELL_LOCAL" && -d "$PANELL_LOCAL" ]]; then
+        cp -a "$(dirname "$(find "$PANELL_LOCAL" -path '*/open5gs/pegats/*.patch' -print -quit 2>/dev/null || echo x/x)")" "$tmp/pegats" 2>/dev/null || true
+    elif [[ -n "$PANELL_LOCAL" ]]; then
+        mkdir -p "$tmp/t"; tar xzf "$PANELL_LOCAL" -C "$tmp/t" 2>/dev/null || true
+        cp -a "$(dirname "$(find "$tmp/t" -path '*/open5gs/pegats/*.patch' -print -quit 2>/dev/null || echo x/x)")" "$tmp/pegats" 2>/dev/null || true
+    elif git clone -q --depth 1 --branch "$PANELL_BRANCA" "$PANELL_REPO" "$tmp/r" 2>/dev/null; then
+        cp -a "$tmp/r/open5gs/pegats" "$tmp/pegats" 2>/dev/null || true
+    fi
+    if ! ls "$tmp"/pegats/*.patch >/dev/null 2>&1; then
+        avis "no encuentro los parches de Open5GS de panel5g: se compila Open5GS sin ellos"
+        rm -rf "$tmp"; return 0
+    fi
+    rm -rf "$dst"; mkdir -p "$dst"; cp "$tmp"/pegats/*.patch "$dst/"; rm -rf "$tmp"
+    noms="$(cd "$dst" && ls *.patch | sed 's/\.patch$//' | paste -sd, -)"
+    # base/Dockerfile: COPY de los parches + aplicarlos tras el checkout (una sola vez: marca panel5g)
+    # (Docker no admite comentarios al final de una línea: la marca va en la línea de antes)
+    sed -i '/^# panel5g: parches/{N;d}' "$df"
+    sed -i -E 's# \&\& for p in /pegats_panel5g/\*\.patch; do .*; done##' "$df"
+    sed -i -E '0,/^RUN git clone .*open5gs\/open5gs/s##\# panel5g: parches (copia)\nCOPY pegats_panel5g /pegats_panel5g\n&#' "$df"
+    sed -i -E 's#(git checkout [0-9a-f]{7,40})#\1 \&\& for p in /pegats_panel5g/*.patch; do git apply --3way "$p" || git apply "$p" || { echo "panel5g: el parche $p no se aplica a este Open5GS"; exit 1; }; done#' "$df"
+    printf '# panel5g: parches (etiqueta)\nLABEL panel5g.pegats="%s"\n' "$noms" >> "$df"
+    info "Open5GS se compilará con los parches de panel5g: $noms"
+}
+
 pas_imatges() {
     pas 8 "Imágenes Docker"
     local par img dir
+    pegats_open5gs
     for par in "${IMATGES[@]}"; do
         img="${par%%:*}"; dir="${par##*:}"
         if docker image inspect "$img" >/dev/null 2>&1 && (( ! FORCAR )); then
             info "$img ya existe"
+            [[ "$img" != docker_open5gs ]] || (( ! AMB_PANELL )) \
+                || info "(para ponerle los parches de panel5g sin recompilarlo todo: sudo compilar-open5gs --arranca smf)"
         else
             info "construyendo $img desde $PROJECTE/$dir (tarda unos minutos)"
             construir "$img" docker build -t "$img" "$PROJECTE/$dir"
