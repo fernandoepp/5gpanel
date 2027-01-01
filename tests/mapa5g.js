@@ -1,0 +1,15 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const src = fs.readFileSync('panel/app/static/app.js', 'utf8');
+const el = (tag, attrs, ...kids) => kids.flat().join(' ');
+const local = ts => ts;
+const render = eval(src.slice(src.indexOf('function mapa5g('), src.indexOf('async function carregaEstat(')) + '\nmapa5g');
+const metrics = n => ({ok:true, total:{fivegs_ep_n3_gtp_indatapktn3upf:n, fivegs_ep_n3_gtp_outdatapktn3upf:0}});
+const d = {mode:'local', metriques:metrics(11), n2:{value:'2'}};
+assert.match(render(d), /2 gNB.*UL ↑ 11.*DL ↓ 0/);
+d.mode = 'remot';
+d.upf_id = 'b';
+d.upfs = ['a','b'].map((id,i) => ({id, connectat:true, estat:{corrent:true, metriques:metrics(42+i)}}));
+assert.match(render(d), /UL ↑ 43/);
+d.upfs[1].connectat = false;
+assert.doesNotMatch(render(d), /UL ↑/);
