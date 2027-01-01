@@ -3395,6 +3395,18 @@
 "El gNB encara té aquest mòbil connectat però no n'arriba res: tots els blocs de baixada fallen i no envia res de pujada. Sol ser un mòbil que ja se n'ha anat i el gNB encara no l'ha alliberat (no és mala cobertura).": [
 "La gNB aún tiene este móvil conectado pero no llega nada de él: todos los bloques de bajada fallan y no envía nada de subida. Suele ser un móvil que ya se ha ido y la gNB aún no ha liberado (no es mala cobertura).",
 "The gNB still has this phone connected but nothing arrives from it: every downlink block fails and it sends nothing uplink. Usually a phone that has already left and the gNB has not released yet (not bad coverage)."
+],
+"Es cau en arrencar ({} intents). Proper intent automàtic: {}.": [
+"Se cae al arrancar ({} intentos). Próximo intento automático: {}.",
+"Crashes on start ({} attempts). Next automatic attempt: {}."
+],
+"La base de dades de {} és d'una versió anterior de Kamailio: la taula {} és la versió {} i la imatge actual espera la {}.": [
+"La base de datos de {} es de una versión anterior de Kamailio: la tabla {} es la versión {} y la imagen actual espera la {}.",
+"The {} database comes from an older Kamailio: table {} is version {} and the current image expects {}."
+],
+"Passa quan es reconstrueix la imatge de Kamailio amb una base creada abans: el contenidor només crea les taules si la base no existeix. Cal actualitzar aquesta taula o tornar a crear la base (fes-ne una còpia abans).": [
+"Pasa cuando se reconstruye la imagen de Kamailio con una base creada antes: el contenedor solo crea las tablas si la base no existe. Hay que actualizar esa tabla o volver a crear la base (haz una copia antes).",
+"This happens when the Kamailio image is rebuilt over a database created earlier: the container only creates the tables if the database does not exist. Update that table or recreate the database (back it up first)."
 ]
 };
   // entrades amb parts variables ({} o {0}{1}...) -> expressions regulars

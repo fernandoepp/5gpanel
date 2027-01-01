@@ -1752,6 +1752,25 @@ def _voip_arrenca(serveis, motiu):
     return rc, out[-4000:]
 
 
+RE_KAM_VERSIO = re.compile(r'invalid version (\d+) for table (\w+) found, expected (\d+)')
+
+
+def _voip_motiu(c):
+    """Mira les darreres línies del registre d'un contenidor que s'ha aturat. -> (línia, pista|None)
+    pista = {'taula','te','espera'} si és una base de Kamailio d'una versió anterior a la imatge (el
+    contenidor només crea l'esquema si la base no existeix: passa en reconstruir la imatge)."""
+    rc, out = run([CFG['docker_bin'], 'logs', '--tail', '60', c], timeout=15)
+    linies = [l.strip() for l in (out or '').splitlines() if l.strip()]
+    for l in reversed(linies):
+        m = RE_KAM_VERSIO.search(l)
+        if m:
+            return l[-300:], {'taula': m.group(2), 'te': m.group(1), 'espera': m.group(3)}
+    for l in reversed(linies):
+        if re.search(r'\b(ERROR|CRITICAL|FATAL|ALERT)\b', l):
+            return l[-300:], None
+    return (linies[-1][-300:] if linies else None), None
+
+
 def voip_amb_el_core(manual=False):
     """Arrenca els contenidors IMS que falten si la VoIP és activada i l'AMF corre. -> (rc, sortida)
     manual: ve d'una acció de l'usuari (arrencar el projecte): sense esperes."""
@@ -1771,6 +1790,10 @@ def voip_amb_el_core(manual=False):
     ara, rei = time.time(), VOIP_VIGILA['reintents']
     for c in [c for c in rei if est.get(c) == 'running' and ara - rei[c]['inici'] > 300]:
         del rei[c]                                # ha aguantat 5 minuts: ja va bé
+    for c, r in rei.items():                      # per què ha caigut (es mostra al panell)
+        if est.get(c) not in ('running', 'absent') and r.get('n', 0) >= 2 and not r.get('motiu_llegit'):
+            r['motiu'], r['pista'] = _voip_motiu(c)
+            r['motiu_llegit'] = True
     falten = [c for c in v['serveis'] if est[c] != 'running' and c not in p['aturats']
               and (manual or ara >= rei.get(c, {}).get('proper', 0))]
     if not falten:
@@ -1778,6 +1801,7 @@ def voip_amb_el_core(manual=False):
     for c in falten:
         r = rei.setdefault(c, {'n': 0})
         r['n'] += 1
+        r['motiu_llegit'] = False
         r['inici'] = ara
         r['proper'] = ara + min(VOIP_ESPERA_MAX, 60 * 2 ** (r['n'] - 1)) if r['n'] > 1 else ara
     cauen = [f'{c} (×{rei[c]["n"]})' for c in falten if rei[c]['n'] > 2]
