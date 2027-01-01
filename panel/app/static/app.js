@@ -2,7 +2,7 @@
 // Tot el contingut que ve dels agents (logs, valors) s'insereix amb textContent.
 
 const $ = (s) => document.querySelector(s);
-const VERSIO = 'v26';
+const VERSIO = 'v27';
 function mostraError(txt) {
   let d = document.getElementById('error-global');
   if (!d) { d = document.createElement('div'); d.id = 'error-global'; document.body.prepend(d); }
@@ -906,7 +906,11 @@ function blocRadio(m) {
     ['KO ↓', m.dl_nof_ok == null && m.dl_nof_nok == null ? '—' : `${(100 * (m.dl_nof_nok || 0) / Math.max(1, (m.dl_nof_ok || 0) + (m.dl_nof_nok || 0))).toFixed(1)} %`,
       blerCls(m.dl_nof_ok, m.dl_nof_nok), 'Blocs de baixada que s\'han hagut de repetir en l\'últim segon. Per sobre del 10 % el canal va just.'],
   ];
-  const fila = el('div', { class: 'xips' }, xips.map(([k, v, cl, tip]) => el('span', { class: `xip ${cl}`, title: tip }, el('b', {}, v), ' ', k)));
+  // El gNB encara té el context però el mòbil ja no contesta (se n'ha anat sense avisar): tot el
+  // que s'envia falla i no arriba res de pujada. No és mala cobertura: és un context que no s'ha alliberat.
+  const noRespon = (m.dl_nof_ok || 0) === 0 && (m.dl_nof_nok || 0) >= 4 && !((m.ul_nof_ok || 0) > 0);
+  if (noRespon) xips.unshift(['', 'No respon', 'error', 'El gNB encara té aquest mòbil connectat però no n\'arriba res: tots els blocs de baixada fallen i no envia res de pujada. Sol ser un mòbil que ja se n\'ha anat i el gNB encara no l\'ha alliberat (no és mala cobertura).']);
+  const fila = el('div', { class: 'xips' }, xips.map(([k, v, cl, tip]) => el('span', { class: `xip ${cl}`, title: tip }, el('b', {}, v), k ? ' ' : null, k || null)));
   const d = kv([
     ['Capes MIMO (RI)', `baixada ${riTxt(m.dl_ri ?? m.ri)} · pujada ${riTxt(m.ul_ri)}`, 'Rank Indicator: quants fluxos de dades en paral·lel admet el canal. 1 = sense MIMO; 2 = MIMO 2x2 (cal TX_ANTENA/RX_ANTENA a 2). Si surt amb decimals és la mitjana de l\'últim segon.'],
     ['Modulació (MCS)', `baixada ${m.dl_mcs ?? '—'} · pujada ${m.ul_mcs ?? '—'}`, 'Esquema de modulació i codificació (0–27 o 28). Més alt = més bits per símbol; el gNB l\'adapta segons el CQI i els errors.'],
