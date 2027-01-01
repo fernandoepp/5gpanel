@@ -1697,7 +1697,10 @@ def voip_desplega(accio):
 # està activada, l'agent arrenca els contenidors IMS que no corrin sempre que l'AMF estigui en marxa.
 # Els que l'usuari atura un per un des del panell queden a 'aturats' i no es tornen a engegar.
 VOIP_PREF_LOCK = threading.Lock()
-VOIP_VIGILA = {'darrer_error': 0.0, 'missatge': None, 'darrer': None}
+VOIP_VIGILA = {'darrer_error': 0.0, 'missatge': None, 'darrer': None, 'reintents': {}}
+# Un contenidor que el vigilant ha arrencat i torna a estar aturat (es cau en bucle, p. ex. scscf amb
+# un error de configuració) s'espera 1, 2, 4... fins a 30 minuts abans de tornar-lo a arrencar.
+VOIP_ESPERA_MAX = 1800
 
 
 def _voip_pref_f():
@@ -1749,8 +1752,9 @@ def _voip_arrenca(serveis, motiu):
     return rc, out[-4000:]
 
 
-def voip_amb_el_core():
-    """Arrenca els contenidors IMS que falten si la VoIP és activada i l'AMF corre. -> (rc, sortida)"""
+def voip_amb_el_core(manual=False):
+    """Arrenca els contenidors IMS que falten si la VoIP és activada i l'AMF corre. -> (rc, sortida)
+    manual: ve d'una acció de l'usuari (arrencar el projecte): sense esperes."""
     v = voip_cfg()
     if not v['permes']:
         return 0, ''
@@ -1764,8 +1768,22 @@ def voip_amb_el_core():
     if rc != 0 or out.strip() != 'running':
         return 0, ''
     est = _voip_estats(v['serveis'])
-    falten = [c for c in v['serveis'] if est[c] != 'running' and c not in p['aturats']]
-    return _voip_arrenca(falten, 'arrencada amb el core')
+    ara, rei = time.time(), VOIP_VIGILA['reintents']
+    for c in [c for c in rei if est.get(c) == 'running' and ara - rei[c]['inici'] > 300]:
+        del rei[c]                                # ha aguantat 5 minuts: ja va bé
+    falten = [c for c in v['serveis'] if est[c] != 'running' and c not in p['aturats']
+              and (manual or ara >= rei.get(c, {}).get('proper', 0))]
+    if not falten:
+        return 0, ''
+    for c in falten:
+        r = rei.setdefault(c, {'n': 0})
+        r['n'] += 1
+        r['inici'] = ara
+        r['proper'] = ara + min(VOIP_ESPERA_MAX, 60 * 2 ** (r['n'] - 1)) if r['n'] > 1 else ara
+    cauen = [f'{c} (×{rei[c]["n"]})' for c in falten if rei[c]['n'] > 2]
+    rc, out = _voip_arrenca(falten, 'arrencada amb el core' if manual or not cauen
+                            else f'torna a arrencar; es cau sovint: {", ".join(cauen)}')
+    return rc, out
 
 
 def voip_vigila():
@@ -1803,6 +1821,7 @@ def voip_contenidor(nom, accio):
             p['aturats'].append(nom)
     else:
         rc, out = _voip_arrenca([nom], 'arrencat des del panell')
+        VOIP_VIGILA['reintents'].pop(nom, None)
         if rc == 0:
             p['aturats'] = [c for c in p['aturats'] if c != nom]
     if rc == 0:
@@ -3103,7 +3122,7 @@ def project_action(accio):
     rc, out = run(compose_base() + extra, timeout=CFG['apply_timeout'])
     if accio == 'up' and rc == 0:                 # i s'arrenca amb el core (si la VoIP és activada)
         try:
-            rc2, out2 = voip_amb_el_core()
+            rc2, out2 = voip_amb_el_core(manual=True)
             if out2:
                 out += '\n--- VoIP (IMS) ---\n' + out2
         except (OSError, subprocess.SubprocessError, ValueError) as e:

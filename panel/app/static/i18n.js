@@ -3387,6 +3387,14 @@
 "Mentre estigui activat, l'agent l'arrenca sol cada vegada que el core està en marxa (també si el core s'ha arrencat des de la terminal o després de reiniciar); els contenidors que aturis un per un no es tornen a engegar fins que els arrenquis.": [
 "Mientras esté activado, el agente lo arranca solo cada vez que el core está en marcha (también si el core se ha arrancado desde la terminal o tras reiniciar); los contenedores que pares uno a uno no vuelven a arrancar hasta que los arranques.",
 "While enabled, the agent starts it by itself whenever the core is running (also if the core was started from the terminal or after a reboot); containers you stop one by one do not start again until you start them."
+],
+"No respon": [
+"No responde",
+"Not responding"
+],
+"El gNB encara té aquest mòbil connectat però no n'arriba res: tots els blocs de baixada fallen i no envia res de pujada. Sol ser un mòbil que ja se n'ha anat i el gNB encara no l'ha alliberat (no és mala cobertura).": [
+"La gNB aún tiene este móvil conectado pero no llega nada de él: todos los bloques de bajada fallan y no envía nada de subida. Suele ser un móvil que ya se ha ido y la gNB aún no ha liberado (no es mala cobertura).",
+"The gNB still has this phone connected but nothing arrives from it: every downlink block fails and it sends nothing uplink. Usually a phone that has already left and the gNB has not released yet (not bad coverage)."
 ]
 };
   // entrades amb parts variables ({} o {0}{1}...) -> expressions regulars
