@@ -10,8 +10,9 @@ ExecStartPre=/usr/bin/install -d -m 700 /var/lib/agent5g
 ExecStart=/usr/bin/python3 /opt/agent5g/ua_capture.py
 Restart=always
 RestartSec=5
-# Només per capturar: res de disc fora de /var/lib/agent5g
-AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+# Només per capturar: res de disc fora de /var/lib/agent5g. Corre com a root (ja té CAP_NET_RAW):
+# amb AmbientCapabilities, tshark no podia llançar dumpcap ("Couldn't run dumpcap in child process:
+# Operation not permitted", VM del core, 01/01/2027). Igual que ngap-capture.service.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
